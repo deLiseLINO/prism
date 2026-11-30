@@ -75,6 +75,103 @@ func TestModelsEndpoint(t *testing.T) {
 	}
 }
 
+func TestModelsVisionCapabilities(t *testing.T) {
+	h := newTestServer(t, nil, nil, nil)
+	doc := config.Document{
+		Version: config.SchemaVersion,
+		Providers: map[string]config.Provider{
+			"p1": {
+				Wire:    config.WireOpenAIChat,
+				BaseURL: "http://example.invalid",
+				Models:  []string{"vision-m", "text-m", "unknown-m"},
+				Discovered: map[string]config.DiscoveredFacts{
+					"vision-m": {Image: boolPtr(true)},
+					"text-m":   {Image: boolPtr(false)},
+				},
+			},
+		},
+		Routes: map[string]string{
+			"r-vision": "p1/vision-m",
+			"r-text":   "p1/text-m",
+			"r-unk":    "p1/unknown-m",
+		},
+		Combos: map[string]config.Combo{
+			"c-flag":  {Targets: []config.Target{{Provider: "p1", Model: "unknown-m"}}, Strategy: config.ComboFailover, ImageInput: true},
+			"c-mixed": {Targets: []config.Target{{Provider: "p1", Model: "vision-m"}, {Provider: "p1", Model: "text-m"}}, Strategy: config.ComboFailover},
+			"c-all":   {Targets: []config.Target{{Provider: "p1", Model: "vision-m"}}, Strategy: config.ComboFailover},
+		},
+	}
+	if _, err := h.cfg.Update(doc, 0); err != nil {
+		t.Fatalf("update config: %v", err)
+	}
+	fetch := func() map[string]modelWire {
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
+		}
+		var resp modelsWire
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		byID := make(map[string]modelWire, len(resp.Data))
+		for _, row := range resp.Data {
+			byID[row.ID] = row
+		}
+		return byID
+	}
+	assertVision := func(byID map[string]modelWire, id string, wantKnown, wantVision bool) {
+		t.Helper()
+		row, ok := byID[id]
+		if !ok {
+			t.Fatalf("%s missing from /v1/models", id)
+		}
+		if !wantKnown {
+			if len(row.InputModalities) != 0 || row.Architecture != nil || row.Capabilities != nil {
+				t.Fatalf("%s: expected omitted vision metadata, got %+v", id, row)
+			}
+			return
+		}
+		wantMods := []string{"text"}
+		if wantVision {
+			wantMods = []string{"text", "image"}
+		}
+		if strings.Join(row.InputModalities, ",") != strings.Join(wantMods, ",") {
+			t.Fatalf("%s: input_modalities = %v, want %v", id, row.InputModalities, wantMods)
+		}
+		if row.Architecture == nil || strings.Join(row.Architecture.InputModalities, ",") != strings.Join(wantMods, ",") {
+			t.Fatalf("%s: architecture = %+v, want %v", id, row.Architecture, wantMods)
+		}
+		if row.Capabilities == nil || row.Capabilities.SupportsVision == nil || *row.Capabilities.SupportsVision != wantVision {
+			t.Fatalf("%s: capabilities = %+v, want supports_vision=%v", id, row.Capabilities, wantVision)
+		}
+	}
+
+	byID := fetch()
+	assertVision(byID, "claude-p1--vision-m", true, true)
+	assertVision(byID, "claude-p1--text-m", true, false)
+	assertVision(byID, "claude-p1--unknown-m", false, false)
+	assertVision(byID, "r-vision", true, true)
+	assertVision(byID, "r-text", true, false)
+	assertVision(byID, "r-unk", false, false)
+	assertVision(byID, "c-flag", true, true)
+	assertVision(byID, "c-mixed", true, false)
+	assertVision(byID, "c-all", true, true)
+
+	// Enabling a vision sidecar makes text-only and unknown models accept images.
+	doc.VisionSidecar = config.VisionSidecarSettings{Enabled: true, Target: "p1/vision-m"}
+	if _, err := h.cfg.Update(doc, 1); err != nil {
+		t.Fatalf("enable sidecar: %v", err)
+	}
+	byID = fetch()
+	assertVision(byID, "claude-p1--text-m", true, true)
+	assertVision(byID, "claude-p1--unknown-m", true, true)
+	assertVision(byID, "r-text", true, true)
+	assertVision(byID, "c-mixed", true, true)
+}
+
 func TestCountTokensLocalEstimateDeterministic(t *testing.T) {
 	h := newTestServer(t, nil, map[canon.ModelID]routing.Plan{"claude-p1--m1": singlePlan("p1")}, func(reg *provider.Registry) {
 		if err := reg.Register("p1", &fakeRunner{}); err != nil {

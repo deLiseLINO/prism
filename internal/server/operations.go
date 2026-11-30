@@ -23,13 +23,25 @@ import (
 	"github.com/deLiseLINO/prism/internal/routing"
 )
 
+type modelArchitectureWire struct {
+	InputModalities []string `json:"input_modalities,omitempty"`
+}
+
+type modelCapabilitiesWire struct {
+	InputModalities []string `json:"input_modalities,omitempty"`
+	SupportsVision  *bool    `json:"supports_vision,omitempty"`
+}
+
 type modelWire struct {
-	Type             string   `json:"type"`
-	ID               string   `json:"id"`
-	DisplayName      string   `json:"display_name"`
-	Object           string   `json:"object"`
-	OwnedBy          string   `json:"owned_by,omitempty"`
-	OutputModalities []string `json:"output_modalities,omitempty"`
+	Type             string                 `json:"type"`
+	ID               string                 `json:"id"`
+	DisplayName      string                 `json:"display_name"`
+	Object           string                 `json:"object"`
+	OwnedBy          string                 `json:"owned_by,omitempty"`
+	InputModalities  []string               `json:"input_modalities,omitempty"`
+	OutputModalities []string               `json:"output_modalities,omitempty"`
+	Architecture     *modelArchitectureWire `json:"architecture,omitempty"`
+	Capabilities     *modelCapabilitiesWire `json:"capabilities,omitempty"`
 }
 
 type modelsWire struct {
@@ -96,10 +108,107 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		if owner, ok := images[k]; ok {
 			row.OwnedBy = owner
 			row.OutputModalities = []string{"image"}
+		} else if vision, known := resolveListedVision(d, k); known {
+			modalities := []string{"text"}
+			if vision {
+				modalities = []string{"text", "image"}
+			}
+			v := vision
+			row.InputModalities = modalities
+			row.Architecture = &modelArchitectureWire{InputModalities: modalities}
+			row.Capabilities = &modelCapabilitiesWire{
+				InputModalities: modalities,
+				SupportsVision:  &v,
+			}
 		}
 		data = append(data, row)
 	}
 	writeJSON(w, http.StatusOK, modelsWire{Object: "list", Data: data})
+}
+
+// resolveListedVision reports whether a chat model listed on /v1/models
+// accepts image input, and whether Prism has an explicit answer (from manual
+// settings, upstream /models discovery, the catalog, or a combo's ImageInput
+// flag, plus the vision sidecar when active). Unknown models return (_, false)
+// so /v1/models omits capability fields rather than claiming text-only.
+func resolveListedVision(d config.Document, key string) (bool, bool) {
+	sidecar := visionSidecarActive(d)
+	if v, ok := d.Routes[key]; ok {
+		return resolveValueVision(d, v, sidecar)
+	}
+	if v, ok := d.Aliases[key]; ok {
+		return resolveValueVision(d, v, sidecar)
+	}
+	if c, ok := d.Combos[key]; ok {
+		return resolveComboVision(d, c, sidecar)
+	}
+	if providerID, model, err := parseAliasKey(d, key); err == nil {
+		return resolveTargetVision(d, providerID, model, sidecar)
+	}
+	if providerID, model, ok := strings.Cut(key, "/"); ok {
+		return resolveTargetVision(d, providerID, model, sidecar)
+	}
+	return false, false
+}
+
+func resolveValueVision(d config.Document, v string, sidecar bool) (bool, bool) {
+	if c, ok := d.Combos[v]; ok {
+		return resolveComboVision(d, c, sidecar)
+	}
+	providerID, model, ok := strings.Cut(v, "/")
+	if !ok {
+		return false, false
+	}
+	return resolveTargetVision(d, providerID, model, sidecar)
+}
+
+func resolveComboVision(d config.Document, c config.Combo, sidecar bool) (bool, bool) {
+	if c.ImageInput || sidecar {
+		return true, true
+	}
+	anyKnown := false
+	for _, t := range c.Targets {
+		if targetDisabled(d, t.Provider, t.Model) {
+			continue
+		}
+		img, known := resolveTargetVision(d, t.Provider, t.Model, false)
+		if !known {
+			continue
+		}
+		anyKnown = true
+		if !img {
+			return false, true
+		}
+	}
+	if anyKnown {
+		return true, true
+	}
+	return false, false
+}
+
+func resolveTargetVision(d config.Document, providerID, model string, sidecar bool) (bool, bool) {
+	src := d.ResolveImageSource(providerID, model)
+	if src.Source != "none" {
+		if !src.Image && sidecar {
+			return true, true
+		}
+		return src.Image, true
+	}
+	if sidecar {
+		return true, true
+	}
+	return false, false
+}
+
+func visionSidecarActive(d config.Document) bool {
+	if !d.VisionSidecar.Enabled || d.VisionSidecar.Target == "" {
+		return false
+	}
+	providerID, model, ok := strings.Cut(d.VisionSidecar.Target, "/")
+	if !ok {
+		return false
+	}
+	return !targetDisabled(d, providerID, model) && d.ResolveImageInput(providerID, model)
 }
 
 func keyBlocked(d config.Document, key string) bool {
