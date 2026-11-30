@@ -210,8 +210,56 @@ func TestModelsListsImageModelsWithOutputModalities(t *testing.T) {
 	if _, marked := chat["output_modalities"]; marked {
 		t.Fatalf("chat row carries output_modalities: %v", chat)
 	}
-	if strings.Contains(rec.Body.String(), `"gw/chat-a"`) {
+	if _, ok := byID["gw/chat-a"]; ok {
 		t.Fatalf("chat model listed under its plain id: %s", rec.Body.String())
+	}
+}
+
+func TestModelsCarriesChatModelFacts(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	defer upstream.Close()
+	h := newImageServer(t, upstream)
+	doc := imageDoc(upstream.URL)
+	gw := doc.Providers["gw"]
+	gw.ModelSettings = map[string]config.ModelSettings{"chat-a": {ContextWindow: 500000, ReasoningEfforts: []string{"low", "high"}}}
+	doc.Providers["gw"] = gw
+	if _, err := h.cfg.Update(doc, h.cfg.Get().Generation); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var list struct {
+		Data []struct {
+			ID            string `json:"id"`
+			DisplayName   string `json:"display_name"`
+			ContextLength int    `json:"context_length"`
+			TopProvider   *struct {
+				ContextLength int `json:"context_length"`
+			} `json:"top_provider"`
+			SupportedReasoningLevels []string `json:"supported_reasoning_levels"`
+			Metadata                 *struct {
+				DisplayName string `json:"display_name"`
+			} `json:"metadata"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range list.Data {
+		switch row.ID {
+		case "claude-gw--chat-a":
+			if row.DisplayName != row.ID || row.ContextLength != 500000 || row.TopProvider == nil || row.TopProvider.ContextLength != 500000 ||
+				strings.Join(row.SupportedReasoningLevels, ",") != "low,high" || row.Metadata == nil || row.Metadata.DisplayName != "gw/chat-a" {
+				t.Fatalf("chat row = %+v in %s", row, rec.Body.String())
+			}
+		case "gw/img-model-a":
+			if row.ContextLength != 0 || row.TopProvider != nil || row.Metadata != nil {
+				t.Fatalf("image row carries chat facts: %s", rec.Body.String())
+			}
+		}
 	}
 }
 

@@ -32,17 +32,35 @@ type modelCapabilitiesWire struct {
 	SupportsVision  *bool    `json:"supports_vision,omitempty"`
 }
 
+// modelWire is one /v1/models row. Provider chat rows also carry the facts
+// routing uses, in the fields OpenRouter-style clients read.
 type modelWire struct {
-	Type             string                 `json:"type"`
-	ID               string                 `json:"id"`
-	DisplayName      string                 `json:"display_name"`
-	Object           string                 `json:"object"`
-	OwnedBy          string                 `json:"owned_by,omitempty"`
-	InputModalities  []string               `json:"input_modalities,omitempty"`
-	OutputModalities []string               `json:"output_modalities,omitempty"`
-	Architecture     *modelArchitectureWire `json:"architecture,omitempty"`
-	Capabilities     *modelCapabilitiesWire `json:"capabilities,omitempty"`
+	Type                     string                 `json:"type"`
+	ID                       string                 `json:"id"`
+	DisplayName              string                 `json:"display_name"`
+	Object                   string                 `json:"object"`
+	OwnedBy                  string                 `json:"owned_by,omitempty"`
+	InputModalities          []string               `json:"input_modalities,omitempty"`
+	OutputModalities         []string               `json:"output_modalities,omitempty"`
+	Architecture             *modelArchitectureWire `json:"architecture,omitempty"`
+	Capabilities             *modelCapabilitiesWire `json:"capabilities,omitempty"`
+	ContextLength            int                    `json:"context_length,omitempty"`
+	TopProvider              *modelTopProviderWire  `json:"top_provider,omitempty"`
+	SupportedReasoningLevels []string               `json:"supported_reasoning_levels,omitempty"`
+	Metadata                 *modelMetadataWire     `json:"metadata,omitempty"`
 }
+
+type modelTopProviderWire struct {
+	ContextLength       int `json:"context_length,omitempty"`
+	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
+}
+
+type modelMetadataWire struct {
+	DisplayName string `json:"display_name"`
+}
+
+// providerModel names the provider model behind a claude alias row.
+type providerModel struct{ provider, model string }
 
 type modelsWire struct {
 	Object string      `json:"object"`
@@ -74,6 +92,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	// generation models are listed under their provider/model id instead,
 	// marked by output_modalities, for clients of the images route.
 	images := map[string]string{}
+	targets := map[string]providerModel{}
 	for providerName, p := range d.Providers {
 		if !p.IsEnabled() {
 			continue
@@ -98,6 +117,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			if _, exists := ids[alias]; !exists {
 				keys = append(keys, alias)
 				ids[alias] = struct{}{}
+				targets[alias] = providerModel{providerName, model}
 			}
 		}
 	}
@@ -120,6 +140,13 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				InputModalities: modalities,
 				SupportsVision:  &v,
 			}
+		}
+		if t, ok := targets[k]; ok {
+			window := d.ResolveContextWindow(t.provider, t.model)
+			row.ContextLength = window
+			row.TopProvider = &modelTopProviderWire{ContextLength: window, MaxCompletionTokens: d.ResolveMaxOutput(t.provider, t.model)}
+			row.SupportedReasoningLevels = d.ResolveEffortsSource(t.provider, t.model).Efforts
+			row.Metadata = &modelMetadataWire{DisplayName: t.provider + "/" + t.model}
 		}
 		data = append(data, row)
 	}
