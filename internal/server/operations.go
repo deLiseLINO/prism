@@ -32,16 +32,34 @@ type modelCapabilitiesWire struct {
 	SupportsVision  *bool    `json:"supports_vision,omitempty"`
 }
 
+// modelWire is one /v1/models row. Chat rows also carry the routing facts
+// Prism knows, in the fields OpenAI-compatible gateways and OpenRouter-style
+// clients read; a fact Prism does not know is left out.
 type modelWire struct {
-	Type             string                 `json:"type"`
-	ID               string                 `json:"id"`
-	DisplayName      string                 `json:"display_name"`
-	Object           string                 `json:"object"`
-	OwnedBy          string                 `json:"owned_by,omitempty"`
-	InputModalities  []string               `json:"input_modalities,omitempty"`
-	OutputModalities []string               `json:"output_modalities,omitempty"`
-	Architecture     *modelArchitectureWire `json:"architecture,omitempty"`
-	Capabilities     *modelCapabilitiesWire `json:"capabilities,omitempty"`
+	Type                     string                 `json:"type"`
+	ID                       string                 `json:"id"`
+	DisplayName              string                 `json:"display_name"`
+	Object                   string                 `json:"object"`
+	OwnedBy                  string                 `json:"owned_by,omitempty"`
+	InputModalities          []string               `json:"input_modalities,omitempty"`
+	OutputModalities         []string               `json:"output_modalities,omitempty"`
+	Architecture             *modelArchitectureWire `json:"architecture,omitempty"`
+	Capabilities             *modelCapabilitiesWire `json:"capabilities,omitempty"`
+	ContextLength            int                    `json:"context_length,omitempty"`
+	MaxOutputTokens          int                    `json:"max_output_tokens,omitempty"`
+	TopProvider              *modelTopProviderWire  `json:"top_provider,omitempty"`
+	SupportedReasoningLevels []string               `json:"supported_reasoning_levels,omitempty"`
+	DefaultReasoningLevel    string                 `json:"default_reasoning_level,omitempty"`
+	Metadata                 *modelMetadataWire     `json:"metadata,omitempty"`
+}
+
+type modelTopProviderWire struct {
+	ContextLength       int `json:"context_length,omitempty"`
+	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
+}
+
+type modelMetadataWire struct {
+	DisplayName string `json:"display_name"`
 }
 
 type modelsWire struct {
@@ -121,9 +139,113 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				SupportsVision:  &v,
 			}
 		}
+		f := resolveListedFacts(d, k)
+		row.ContextLength = f.window
+		row.MaxOutputTokens = f.maxOutput
+		if f.window > 0 || f.maxOutput > 0 {
+			row.TopProvider = &modelTopProviderWire{ContextLength: f.window, MaxCompletionTokens: f.maxOutput}
+		}
+		row.SupportedReasoningLevels = f.efforts
+		row.DefaultReasoningLevel = config.DefaultReasoningEffort(f.efforts)
+		if f.name != "" {
+			row.Metadata = &modelMetadataWire{DisplayName: f.name}
+		}
 		data = append(data, row)
 	}
 	writeJSON(w, http.StatusOK, modelsWire{Object: "list", Data: data})
+}
+
+// listedFacts are the routing facts a /v1/models row carries. A zero window
+// or output limit and a nil effort list mean Prism does not know the fact, and
+// the row omits it: clients such as omp take a listed value over their own
+// catalog, so a guessed default would hide a correct one.
+type listedFacts struct {
+	window    int
+	maxOutput int
+	efforts   []string
+	name      string
+}
+
+// resolveListedFacts resolves the facts behind a /v1/models row the way the
+// planner resolves its targets: a route or alias takes its target's facts, a
+// combo the facts every enabled target shares, and a claude-<provider>--<model>
+// row its provider model's facts. Image generation rows never get here.
+func resolveListedFacts(d config.Document, key string) listedFacts {
+	if v, ok := d.Routes[key]; ok {
+		return resolveValueFacts(d, v)
+	}
+	if v, ok := d.Aliases[key]; ok {
+		return resolveValueFacts(d, v)
+	}
+	if c, ok := d.Combos[key]; ok {
+		return resolveComboFacts(d, c)
+	}
+	if providerID, model, err := parseAliasKey(d, key); err == nil {
+		f := resolveTargetFacts(d, providerID, model)
+		f.name = providerID + "/" + model
+		return f
+	}
+	return listedFacts{}
+}
+
+func resolveValueFacts(d config.Document, v string) listedFacts {
+	if c, ok := d.Combos[v]; ok {
+		return resolveComboFacts(d, c)
+	}
+	providerID, model, ok := strings.Cut(v, "/")
+	if !ok {
+		return listedFacts{}
+	}
+	return resolveTargetFacts(d, providerID, model)
+}
+
+// resolveComboFacts lists what holds for whichever enabled target serves the
+// request: the smallest window and output limit, and the efforts every target
+// accepts. A fact one target does not know is omitted for the whole combo.
+func resolveComboFacts(d config.Document, c config.Combo) listedFacts {
+	f := listedFacts{name: c.DisplayName}
+	first := true
+	for _, t := range c.Targets {
+		if targetDisabled(d, t.Provider, t.Model) {
+			continue
+		}
+		tf := resolveTargetFacts(d, t.Provider, t.Model)
+		if first {
+			f.window, f.maxOutput, f.efforts = tf.window, tf.maxOutput, slices.Clone(tf.efforts)
+			first = false
+			continue
+		}
+		f.window = minKnown(f.window, tf.window)
+		f.maxOutput = minKnown(f.maxOutput, tf.maxOutput)
+		if f.efforts != nil {
+			f.efforts = slices.DeleteFunc(f.efforts, func(e string) bool { return !slices.Contains(tf.efforts, e) })
+			if len(f.efforts) == 0 {
+				f.efforts = nil
+			}
+		}
+	}
+	return f
+}
+
+// minKnown is the smaller of two limits, or zero (unknown) when either is.
+func minKnown(a, b int) int {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	return min(a, b)
+}
+
+func resolveTargetFacts(d config.Document, providerID, model string) listedFacts {
+	f := listedFacts{
+		maxOutput: d.ResolveMaxOutputSource(providerID, model).MaxOutput,
+		efforts:   d.ResolveEffortsSource(providerID, model).Efforts,
+	}
+	if s, ok := d.Providers[providerID].ModelSettings[model]; ok && s.ContextWindow > 0 {
+		f.window = s.ContextWindow
+	} else if src := d.ResolveContextSource(providerID, model); src.Source != "global" {
+		f.window = src.Window
+	}
+	return f
 }
 
 // resolveListedVision reports whether a chat model listed on /v1/models
@@ -166,24 +288,27 @@ func resolveComboVision(d config.Document, c config.Combo, sidecar bool) (bool, 
 	if c.ImageInput || sidecar {
 		return true, true
 	}
-	anyKnown := false
+	// Any text-only target makes the combo text-only; otherwise one target
+	// with unknown support leaves the whole combo unknown.
+	unknown, enabled := false, false
 	for _, t := range c.Targets {
 		if targetDisabled(d, t.Provider, t.Model) {
 			continue
 		}
+		enabled = true
 		img, known := resolveTargetVision(d, t.Provider, t.Model, false)
 		if !known {
+			unknown = true
 			continue
 		}
-		anyKnown = true
 		if !img {
 			return false, true
 		}
 	}
-	if anyKnown {
-		return true, true
+	if unknown || !enabled {
+		return false, false
 	}
-	return false, false
+	return true, true
 }
 
 func resolveTargetVision(d config.Document, providerID, model string, sidecar bool) (bool, bool) {
