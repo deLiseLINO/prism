@@ -446,23 +446,6 @@ func (c catalog) Models(ctx context.Context) ([]provider.Model, error) {
 // integrationModels is the live model source for the grok and omp managed
 // blocks: every enabled provider model in the daemon config, custom providers
 // included, namespaced as "<provider>/<model>".
-// defaultReasoningEffort pins the rung a client config advertises as its
-// starting selection: medium when the ladder carries it, else high, else the
-// first rung.
-func defaultReasoningEffort(efforts []string) string {
-	for _, want := range []string{"medium", "high"} {
-		for _, effort := range efforts {
-			if effort == want {
-				return effort
-			}
-		}
-	}
-	if len(efforts) > 0 {
-		return efforts[0]
-	}
-	return ""
-}
-
 func integrationModels(m *config.Manager) func() []integrations.Model {
 	return func() []integrations.Model {
 		out := make([]integrations.Model, 0)
@@ -483,7 +466,7 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 					MaxOutputTokens:        snap.Config.ResolveMaxOutput(id, model),
 					ImageInput:             snap.Config.ResolveImageInput(id, model),
 					ReasoningEfforts:       efforts,
-					DefaultReasoningEffort: defaultReasoningEffort(efforts),
+					DefaultReasoningEffort: config.DefaultReasoningEffort(efforts),
 				}
 				if snap.Config.ResolveWire(id, model) == config.WireAnthropicMessages {
 					entry.API = "anthropic-messages"

@@ -210,9 +210,73 @@ func TestModelsListsImageModelsWithOutputModalities(t *testing.T) {
 	if _, marked := chat["output_modalities"]; marked {
 		t.Fatalf("chat row carries output_modalities: %v", chat)
 	}
-	if strings.Contains(rec.Body.String(), `"gw/chat-a"`) {
+	if _, ok := byID["gw/chat-a"]; ok {
 		t.Fatalf("chat model listed under its plain id: %s", rec.Body.String())
 	}
+}
+
+func TestModelsCarriesChatModelFacts(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	defer upstream.Close()
+	h := newImageServer(t, upstream)
+	doc := imageDoc(upstream.URL)
+	gw := doc.Providers["gw"]
+	gw.Models = append(gw.Models, "chat-b", "unknown-x")
+	gw.ModelSettings = map[string]config.ModelSettings{
+		"chat-a": {ContextWindow: 500000, ReasoningEfforts: []string{"low", "medium", "high"}},
+		"chat-b": {ContextWindow: 200000, ReasoningEfforts: []string{"low", "high"}},
+	}
+	gw.Discovered["chat-a"] = config.DiscoveredFacts{MaxOutput: new(64000)}
+	gw.Discovered["chat-b"] = config.DiscoveredFacts{MaxOutput: new(32000)}
+	doc.Providers["gw"] = gw
+	doc.Routes = map[string]string{"r-a": "gw/chat-a"}
+	doc.Combos = map[string]config.Combo{
+		"c-ab": {Targets: []config.Target{{Provider: "gw", Model: "chat-a"}, {Provider: "gw", Model: "chat-b"}}, Strategy: config.ComboFailover, DisplayName: "Team"},
+		"c-ax": {Targets: []config.Target{{Provider: "gw", Model: "chat-a"}, {Provider: "gw", Model: "unknown-x"}}, Strategy: config.ComboFailover},
+	}
+	if _, err := h.cfg.Update(doc, h.cfg.Get().Generation); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var list modelsWire
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]modelWire{}
+	for _, row := range list.Data {
+		byID[row.ID] = row
+	}
+	want := func(id string, window, maxOutput int, efforts, def, name string) {
+		t.Helper()
+		row, ok := byID[id]
+		if !ok {
+			t.Fatalf("%s missing from %s", id, rec.Body.String())
+		}
+		gotName := ""
+		if row.Metadata != nil {
+			gotName = row.Metadata.DisplayName
+		}
+		var top modelTopProviderWire
+		if row.TopProvider != nil {
+			top = *row.TopProvider
+		}
+		if row.ContextLength != window || top.ContextLength != window || row.MaxOutputTokens != maxOutput || top.MaxCompletionTokens != maxOutput ||
+			(row.TopProvider == nil) != (window == 0 && maxOutput == 0) ||
+			strings.Join(row.SupportedReasoningLevels, ",") != efforts || row.DefaultReasoningLevel != def || gotName != name {
+			t.Fatalf("%s = %+v, top_provider %+v", id, row, row.TopProvider)
+		}
+	}
+	want("claude-gw--chat-a", 500000, 64000, "low,medium,high", "medium", "gw/chat-a")
+	// Prism only knows its global default window here, so the row says nothing.
+	want("claude-gw--unknown-x", 0, 0, "", "", "gw/unknown-x")
+	want("r-a", 500000, 64000, "low,medium,high", "medium", "")
+	want("c-ab", 200000, 32000, "low,high", "high", "Team")
+	want("c-ax", 0, 0, "", "", "")
+	want("gw/img-model-a", 0, 0, "", "", "")
 }
 
 func TestPlannerRefusesImageModelsForChat(t *testing.T) {

@@ -370,6 +370,21 @@ func (d Document) ResolveEffortsSource(providerID, model string) EffortsSource {
 	return EffortsSource{Source: "none"}
 }
 
+// DefaultReasoningEffort is the rung a client starts on for a model with
+// these efforts: medium when the ladder carries it, else high, else the first
+// rung. It is empty when the efforts are unknown.
+func DefaultReasoningEffort(efforts []string) string {
+	for _, want := range []string{"medium", "high"} {
+		if slices.Contains(efforts, want) {
+			return want
+		}
+	}
+	if len(efforts) > 0 {
+		return efforts[0]
+	}
+	return ""
+}
+
 type PoolSettings struct {
 	PinnedAccount string `json:"pinnedAccount,omitempty"`
 	AccountsPath  string `json:"accountsPath,omitempty"`

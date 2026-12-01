@@ -99,6 +99,7 @@ func TestModelsVisionCapabilities(t *testing.T) {
 			"c-flag":  {Targets: []config.Target{{Provider: "p1", Model: "unknown-m"}}, Strategy: config.ComboFailover, ImageInput: true},
 			"c-mixed": {Targets: []config.Target{{Provider: "p1", Model: "vision-m"}, {Provider: "p1", Model: "text-m"}}, Strategy: config.ComboFailover},
 			"c-all":   {Targets: []config.Target{{Provider: "p1", Model: "vision-m"}}, Strategy: config.ComboFailover},
+			"c-part":  {Targets: []config.Target{{Provider: "p1", Model: "vision-m"}, {Provider: "p1", Model: "unknown-m"}}, Strategy: config.ComboFailover},
 		},
 	}
 	if _, err := h.cfg.Update(doc, 0); err != nil {
@@ -159,6 +160,8 @@ func TestModelsVisionCapabilities(t *testing.T) {
 	assertVision(byID, "c-flag", true, true)
 	assertVision(byID, "c-mixed", true, false)
 	assertVision(byID, "c-all", true, true)
+	// One target with unknown support leaves the combo unknown.
+	assertVision(byID, "c-part", false, false)
 
 	// Enabling a vision sidecar makes text-only and unknown models accept images.
 	doc.VisionSidecar = config.VisionSidecarSettings{Enabled: true, Target: "p1/vision-m"}
