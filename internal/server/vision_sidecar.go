@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/config"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/routing"
@@ -37,9 +38,8 @@ type visionSidecar struct {
 	target provider.Target
 }
 
-func (s *Server) visionSidecar(req canon.Request) (*visionSidecar, bool) {
-	cfg := s.cfg.Get().Config
-	if !cfg.VisionSidecar.Enabled || cfg.VisionSidecar.Target == "" {
+func (s *Server) visionSidecar(cfg config.VisionSidecarSettings, req canon.Request) (*visionSidecar, bool) {
+	if !cfg.Enabled || cfg.Target == "" {
 		return nil, false
 	}
 	if !canon.HasImage(req) {
@@ -59,7 +59,7 @@ func (s *Server) visionSidecar(req canon.Request) (*visionSidecar, bool) {
 	if !textOnly {
 		return nil, false
 	}
-	sidecarPlan, ok := s.planner.Plan(canon.ModelID(cfg.VisionSidecar.Target))
+	sidecarPlan, ok := s.planner.Plan(canon.ModelID(cfg.Target))
 	if !ok || len(sidecarPlan.Targets) == 0 {
 		return nil, false
 	}

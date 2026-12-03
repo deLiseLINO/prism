@@ -83,12 +83,22 @@ type Document struct {
 	Hosts         map[string]Host                `json:"hosts,omitempty"`
 	Integrations  map[string]IntegrationSettings `json:"integrations,omitempty"`
 	VisionSidecar VisionSidecarSettings          `json:"visionSidecar,omitempty"`
+	// AutoPromptCache nil means on: Prism adds OpenAI-style implicit cache
+	// breakpoints to Chat Completions and Responses requests bound for an
+	// Anthropic target.
+	AutoPromptCache *bool `json:"autoPromptCache,omitempty"`
 	// Experimental holds the app's experimental flags that are on. They
 	// belong to this machine and stay out of host sync.
 	Experimental map[string]bool `json:"experimental,omitempty"`
 	// ProviderRenames is the append-only rename ledger; see ProviderRename.
 	ProviderRenames []ProviderRename `json:"providerRenames,omitempty"`
 	catalog         catalogLookup    `json:"-"`
+}
+
+// AutoPromptCacheEnabled reports whether Prism adds implicit cache
+// breakpoints to Chat Completions and Responses requests.
+func (d Document) AutoPromptCacheEnabled() bool {
+	return d.AutoPromptCache == nil || *d.AutoPromptCache
 }
 
 type IntegrationSettings struct {
@@ -170,12 +180,25 @@ type Provider struct {
 	Discovery *bool         `json:"discovery,omitempty"`
 	Pool      *PoolSettings `json:"pool,omitempty"`
 	Wait      *WaitSettings `json:"wait,omitempty"`
+	// AutoPromptCache overrides the document's AutoPromptCache for this
+	// provider; nil follows it.
+	AutoPromptCache *bool `json:"autoPromptCache,omitempty"`
 }
 
 func (p Provider) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
 
 // DiscoveryEnabled reports whether the daemon lists the provider's models.
 func (p Provider) DiscoveryEnabled() bool { return p.Discovery == nil || *p.Discovery }
+
+// ResolveAutoPromptCache reports whether Prism adds implicit cache breakpoints
+// to OpenAI-protocol requests sent to providerID: the provider's own setting,
+// else the document's.
+func (d Document) ResolveAutoPromptCache(providerID string) bool {
+	if v := d.Providers[providerID].AutoPromptCache; v != nil {
+		return *v
+	}
+	return d.AutoPromptCacheEnabled()
+}
 
 const DefaultContextWindow = 256000
 

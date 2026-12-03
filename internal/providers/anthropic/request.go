@@ -783,14 +783,3 @@ func toolChoiceFrom(choice canon.ToolChoice) (*wireToolChoice, error) {
 		return nil, fmt.Errorf("anthropic: unsupported tool choice %T", choice)
 	}
 }
-
-func decodeJSON(body []byte) (map[string]any, error) {
-	if len(strings.TrimSpace(string(body))) == 0 {
-		return nil, fmt.Errorf("anthropic: empty JSON body")
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, err
-	}
-	return payload, nil
-}

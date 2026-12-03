@@ -144,6 +144,7 @@ func enabledTarget(d config.Document, providerID, model string) (provider.Target
 		MaxOutputTokens:  d.ResolveMaxOutput(providerID, model),
 		Policy:           selectionPolicy(p.Pool),
 		Wait:             waitPolicy(p.Wait),
+		AutoPromptCache:  d.ResolveAutoPromptCache(providerID),
 	}, nil
 }
 

@@ -136,6 +136,7 @@ func TestHostEditsSurviveAPushThatDoesNotTakeThem(t *testing.T) {
 		p.BaseURL = "http://edge-box.example/v1"
 		doc.Providers["edge"] = p
 	})
+	edit(t, box.cfg, func(doc *config.Document) { doc.AutoPromptCache = new(false) })
 	box.creds.store["edge"] = []byte("sk-box")
 	edit(t, main.cfg, func(doc *config.Document) {
 		p := doc.Providers["edge"]
@@ -147,6 +148,9 @@ func TestHostEditsSurviveAPushThatDoesNotTakeThem(t *testing.T) {
 	got := box.cfg.Get().Config
 	if _, kept := got.Providers["relay"]; !kept || got.Routes["default"] != "relay/r" || string(box.creds.store["relay"]) != "sk-relay" {
 		t.Fatalf("the push overwrote edits the main machine left alone: %+v routes %+v", got.Providers, got.Routes)
+	}
+	if got.AutoPromptCacheEnabled() {
+		t.Fatal("the push turned autoPromptCache back on after the host turned it off")
 	}
 	if got.Providers["edge"].BaseURL != "http://edge-main.example/v1" {
 		t.Fatalf("an entry both machines changed must take the main value, got %q", got.Providers["edge"].BaseURL)

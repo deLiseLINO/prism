@@ -12,6 +12,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/execution"
+	"github.com/deLiseLINO/prism/internal/ingress/openaicache"
 )
 
 type Reason uint8
@@ -98,6 +99,9 @@ func (Ingress) Parse(_ context.Context, hr *http.Request) (canon.Request, execut
 		MaxOutputTokens: maxTokensFrom(b),
 		Sampling:        sampling,
 		Reasoning:       reasoning,
+	}
+	if req.PromptCache, err = openaicache.Options(b.PromptCacheOptions); err != nil {
+		return canon.Request{}, execution.Facts{}, invalid("prompt_cache_options", err)
 	}
 	switch b.Verbosity {
 	case "low":
@@ -410,6 +414,8 @@ type contentPart struct {
 	Text     string       `json:"text"`
 	Refusal  string       `json:"refusal"`
 	ImageURL *imageURLRef `json:"image_url"`
+	// Breakpoint is OpenAI's prompt_cache_breakpoint, decoded as JSON.
+	Breakpoint any `json:"prompt_cache_breakpoint"`
 }
 
 type imageURLRef struct {
@@ -432,11 +438,15 @@ func contentFrom(msgIdx int, raw json.RawMessage) ([]canon.Content, error) {
 	out := make([]canon.Content, 0, len(parts))
 	for i, p := range parts {
 		field := fmt.Sprintf("messages[%d].content[%d]", msgIdx, i)
+		cache, err := openaicache.Breakpoint(p.Breakpoint)
+		if err != nil {
+			return nil, invalid(field+".prompt_cache_breakpoint", err)
+		}
 		switch p.Type {
 		case "text":
-			out = append(out, canon.TextContent{Text: p.Text})
+			out = append(out, canon.TextContent{Text: p.Text, Cache: cache})
 		case "refusal":
-			out = append(out, canon.TextContent{Text: p.Refusal})
+			out = append(out, canon.TextContent{Text: p.Refusal, Cache: cache})
 		case "image_url":
 			if p.ImageURL == nil {
 				return nil, missing(field + ".image_url")
@@ -445,6 +455,7 @@ func contentFrom(msgIdx int, raw json.RawMessage) ([]canon.Content, error) {
 			if err != nil {
 				return nil, invalid(field+".image_url.url", err)
 			}
+			img.Cache = cache
 			out = append(out, img)
 		default:
 			return nil, invalid(field+".type", fmt.Errorf("unsupported content part type %q", p.Type))
@@ -593,6 +604,8 @@ type body struct {
 	ToolChoice          json.RawMessage `json:"tool_choice"`
 	Verbosity           string          `json:"verbosity"`
 	ServiceTier         string          `json:"service_tier"`
+	// PromptCacheOptions is OpenAI's prompt_cache_options, decoded as JSON.
+	PromptCacheOptions any `json:"prompt_cache_options"`
 }
 
 type reasoningBody struct {

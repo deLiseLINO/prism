@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/deLiseLINO/prism/internal/execution"
+	"github.com/deLiseLINO/prism/internal/promptcache"
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
 )
@@ -25,7 +26,7 @@ const (
 	minThinkingBudget     = 1024
 	maxErrorBodyBytes     = 1 << 20
 	stateStoreName        = "anthropic"
-	promptCacheKeyNote    = "anthropic: prompt_cache_key accepted but not forwarded; client x-session-id forwarded on the messages run path when non-empty; no cache_control synthesis"
+	promptCacheKeyNote    = "anthropic: prompt_cache_key accepted but not forwarded; client x-session-id forwarded on the messages run path when non-empty; cache_control comes from the request's cache hints"
 )
 
 type Options struct {
@@ -181,7 +182,11 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 }
 
 func (r *Runner) buildRequest(req provider.RunRequest) (*outbound, error) {
-	out, err := r.render(req.Request, req.Target.MaxOutputTokens, true)
+	request := req.Request
+	if req.Target.AutoPromptCache {
+		request = promptcache.Place(request)
+	}
+	out, err := r.render(request, req.Target.MaxOutputTokens, true)
 	if err != nil {
 		return nil, err
 	}

@@ -42,21 +42,23 @@ func NewBase(bundle Bundle) Base {
 // reports replica access tokens an upstream refused on the host, so the main
 // machine renews them.
 type Edits struct {
-	Providers      map[string]*config.Provider            `json:"providers,omitempty"`
-	Combos         map[string]*config.Combo               `json:"combos,omitempty"`
-	Routes         map[string]*string                     `json:"routes,omitempty"`
-	Aliases        map[string]*string                     `json:"aliases,omitempty"`
-	Integrations   map[string]*config.IntegrationSettings `json:"integrations,omitempty"`
-	ContextWindow  *int                                   `json:"contextWindow,omitempty"`
-	VisionSidecar  *config.VisionSidecarSettings          `json:"visionSidecar,omitempty"`
-	Secrets        map[string]string                      `json:"secrets,omitempty"`
-	RejectedTokens []RejectedToken                        `json:"rejectedTokens,omitempty"`
+	Providers     map[string]*config.Provider            `json:"providers,omitempty"`
+	Combos        map[string]*config.Combo               `json:"combos,omitempty"`
+	Routes        map[string]*string                     `json:"routes,omitempty"`
+	Aliases       map[string]*string                     `json:"aliases,omitempty"`
+	Integrations  map[string]*config.IntegrationSettings `json:"integrations,omitempty"`
+	ContextWindow *int                                   `json:"contextWindow,omitempty"`
+	VisionSidecar *config.VisionSidecarSettings          `json:"visionSidecar,omitempty"`
+	// AutoPromptCache is the host's effective autoPromptCache setting.
+	AutoPromptCache *bool             `json:"autoPromptCache,omitempty"`
+	Secrets         map[string]string `json:"secrets,omitempty"`
+	RejectedTokens  []RejectedToken   `json:"rejectedTokens,omitempty"`
 }
 
 // Empty reports whether e changes no config entry.
 func (e Edits) Empty() bool {
 	return len(e.Providers) == 0 && len(e.Combos) == 0 && len(e.Routes) == 0 && len(e.Aliases) == 0 &&
-		len(e.Integrations) == 0 && e.ContextWindow == nil && e.VisionSidecar == nil && len(e.Secrets) == 0
+		len(e.Integrations) == 0 && e.ContextWindow == nil && e.VisionSidecar == nil && e.AutoPromptCache == nil && len(e.Secrets) == 0
 }
 
 // Diff lists what local changed against base. Machine-local parts never
@@ -104,6 +106,9 @@ func Diff(ctx context.Context, base Base, local config.Document, secrets SecretS
 	if local.VisionSidecar != base.Document.VisionSidecar {
 		out.VisionSidecar = &local.VisionSidecar
 	}
+	if on := local.AutoPromptCacheEnabled(); on != base.Document.AutoPromptCacheEnabled() {
+		out.AutoPromptCache = &on
+	}
 	return out, nil
 }
 
@@ -143,6 +148,9 @@ func Keep(merged, local config.Document, base Base, incoming config.Document, ed
 	if edits.VisionSidecar != nil && incoming.VisionSidecar == base.Document.VisionSidecar {
 		merged.VisionSidecar = *edits.VisionSidecar
 	}
+	if edits.AutoPromptCache != nil && incoming.AutoPromptCacheEnabled() == base.Document.AutoPromptCacheEnabled() {
+		merged.AutoPromptCache = new(*edits.AutoPromptCache)
+	}
 	return merged
 }
 
@@ -180,6 +188,9 @@ func Apply(doc config.Document, edits Edits) config.Document {
 	}
 	if edits.VisionSidecar != nil {
 		doc.VisionSidecar = *edits.VisionSidecar
+	}
+	if edits.AutoPromptCache != nil {
+		doc.AutoPromptCache = new(*edits.AutoPromptCache)
 	}
 	return doc
 }

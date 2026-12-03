@@ -11,7 +11,6 @@ import (
 )
 
 func boolPtr(v bool) *bool { return &v }
-func intPtr(v int) *int    { return &v }
 
 func validDoc() Document {
 	return Document{
@@ -72,7 +71,6 @@ func TestValidateRejectsUnknownComboStrategy(t *testing.T) {
 		t.Fatalf("want ErrUnknownComboStrategy, got %v", err)
 	}
 }
-
 
 func TestValidateRejectsMalformedAliasFamily(t *testing.T) {
 	for _, key := range []string{"claude-prov", "claude--model", "claude-p--m--x"} {
