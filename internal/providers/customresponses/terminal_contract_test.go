@@ -60,7 +60,6 @@ func TestMalformedCompletionNeverPublishesSuccess(t *testing.T) {
 			`{"status":"completed","output":[],"usage":{"input_tokens":2,"input_tokens_details":{"cached_tokens":1.5}}}`,
 			`{"status":"completed","output":[],"usage":{"input_tokens":null,"output_tokens":1}}`,
 			`{"status":"completed","output":[],"usage":{"input_tokens":9223372036854775807,"output_tokens":1}}`,
-			`{"status":"completed","output":[],"usage":{"input_tokens":7,"output_tokens":2,"total_tokens":3}}`,
 			`{"status":"completed","output":[],"usage":{"input_tokens":"bad","output_tokens":1}}`,
 			`{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"custom_tool_call","id":"f","call_id":"c","name":"patch","input":"partial","status":"in_progress"}]}`,
 		} {

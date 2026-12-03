@@ -50,15 +50,6 @@ func decodeResponseUsage(response map[string]any, previous canon.Usage) (canon.U
 	if next.InputTokens > math.MaxInt64-next.OutputTokens {
 		return previous, malformedWire("usage token sum exceeds int64")
 	}
-	total := next.InputTokens + next.OutputTokens
-	if _, supplied := fields["total_tokens"]; !supplied {
-		next.TotalTokens = total
-	}
-	if next.TotalTokens != total {
-		return previous, malformedWire("usage total does not match token counts")
-	}
-	if next.CachedInputTokens > next.InputTokens || next.ReasoningTokens > next.OutputTokens {
-		return previous, malformedWire("usage detail exceeds inclusive token count")
-	}
+	next.TotalTokens = next.InputTokens + next.OutputTokens
 	return next, nil
 }

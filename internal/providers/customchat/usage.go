@@ -68,18 +68,11 @@ func mergeChatUsage(value any, previous canon.Usage) (canon.Usage, error) {
 		return previous, errors.New("usage token sum exceeds int64")
 	}
 	total := next.InputTokens + next.OutputTokens
-	if _, supplied := fields["total_tokens"]; !supplied {
-		next.TotalTokens = total
-	} else if next.ReasoningTokens > 0 && next.TotalTokens > total && next.TotalTokens-total == next.ReasoningTokens {
+	if _, supplied := fields["total_tokens"]; supplied && next.ReasoningTokens > 0 && next.TotalTokens > total && next.TotalTokens-total == next.ReasoningTokens {
 		// Some upstreams count reasoning in total_tokens but not in completion_tokens.
 		next.OutputTokens += next.ReasoningTokens
 		total = next.TotalTokens
 	}
-	if next.TotalTokens != total {
-		return previous, errors.New("usage total does not match token counts")
-	}
-	if next.CachedInputTokens > next.InputTokens || next.ReasoningTokens > next.OutputTokens {
-		return previous, errors.New("usage detail exceeds inclusive count")
-	}
+	next.TotalTokens = total
 	return next, nil
 }

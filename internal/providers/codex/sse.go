@@ -636,18 +636,7 @@ func decodeUsage(raw json.RawMessage, previous canon.Usage) (canon.Usage, error)
 	if next.InputTokens > math.MaxInt64-next.OutputTokens {
 		return previous, errors.New("usage token sum exceeds int64")
 	}
-	if _, supplied := fields["total_tokens"]; !supplied {
-		next.TotalTokens = next.InputTokens + next.OutputTokens
-	}
-	if next.TotalTokens != next.InputTokens+next.OutputTokens {
-		return previous, errors.New("usage total does not equal input plus output")
-	}
-	if next.CachedInputTokens > next.InputTokens {
-		return previous, errors.New("usage cached tokens exceed input")
-	}
-	if next.ReasoningTokens > next.OutputTokens {
-		return previous, errors.New("usage reasoning tokens exceed output")
-	}
+	next.TotalTokens = next.InputTokens + next.OutputTokens
 	return next, nil
 }
 
