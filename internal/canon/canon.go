@@ -39,6 +39,21 @@ type Request struct {
 	MaxOutputTokens int
 	Sampling        Sampling
 	Text            TextOutput
+	// PromptCache is an OpenAI-protocol client's prompt_cache_options.
+	PromptCache PromptCacheOptions
+}
+
+// PromptCacheOptions is how an OpenAI Chat Completions or Responses client
+// asked for prompt caching. The zero value is OpenAI's default: implicit
+// caching with the default lifetime.
+type PromptCacheOptions struct {
+	// Explicit caches only at the client's own prompt_cache_breakpoint marks.
+	Explicit bool
+	// TTL is the lifetime of breakpoints that set none; CacheNone is the default.
+	TTL CacheHint
+	// Implicit lets a Messages target that allows automatic caching add
+	// breakpoints of its own. Prism sets it for implicit-mode OpenAI requests.
+	Implicit bool
 }
 
 type ToolRoute struct {

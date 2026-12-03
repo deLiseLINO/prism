@@ -12,6 +12,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/execution"
+	"github.com/deLiseLINO/prism/internal/ingress/openaicache"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
 )
 
@@ -151,6 +152,11 @@ func (g *Ingress) requestFrom(root map[string]any) (canon.Request, error) {
 	if s, ok := root["stream"].(bool); ok {
 		req.Stream = s
 	}
+	cache, err := openaicache.Options(root["prompt_cache_options"])
+	if err != nil {
+		return req, &ParseError{Status: http.StatusBadRequest, Reason: ReasonInvalidField, Field: "prompt_cache_options", Err: err}
+	}
+	req.PromptCache = cache
 	if ins, ok := root["instructions"].(string); ok && ins != "" {
 		req.Instructions = []canon.Content{canon.TextContent{Text: ins}}
 	} else if _, present := root["instructions"]; present && root["instructions"] != nil {
@@ -969,6 +975,10 @@ func (g *Ingress) contentFrom(v any, path string) ([]canon.Content, error) {
 }
 
 func (g *Ingress) partToContent(part map[string]any, path string) (canon.Content, error) {
+	cache, err := openaicache.Breakpoint(part["prompt_cache_breakpoint"])
+	if err != nil {
+		return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonInvalidField, Field: path + ".prompt_cache_breakpoint", Err: err}
+	}
 	typ, _ := part["type"].(string)
 	switch typ {
 	case "input_text", "text", "output_text":
@@ -976,13 +986,13 @@ func (g *Ingress) partToContent(part map[string]any, path string) (canon.Content
 		if !ok {
 			return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonMissingField, Field: path + ".text"}
 		}
-		return canon.TextContent{Text: text}, nil
+		return canon.TextContent{Text: text, Cache: cache}, nil
 	case "refusal":
 		text, ok := part["refusal"].(string)
 		if !ok {
 			return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonMissingField, Field: path + ".refusal"}
 		}
-		return canon.TextContent{Text: text}, nil
+		return canon.TextContent{Text: text, Cache: cache}, nil
 	case "input_image", "output_image":
 		imageURL, _ := part["image_url"].(string)
 		detail, _ := part["detail"].(string)
@@ -990,6 +1000,7 @@ func (g *Ingress) partToContent(part map[string]any, path string) (canon.Content
 		if err != nil {
 			return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonInvalidField, Field: path, Err: err}
 		}
+		img.Cache = cache
 		return img, nil
 	default:
 		return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonInvalidField, Field: path + ".type"}

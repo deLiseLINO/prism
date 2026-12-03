@@ -37,6 +37,9 @@ type Target struct {
 	Timeout          time.Duration
 	Policy           account.SelectionPolicy
 	Wait             WaitPolicy
+	// AutoPromptCache lets a Messages runner add implicit cache breakpoints
+	// to a request that allows them (canon.PromptCacheOptions.Implicit).
+	AutoPromptCache bool
 }
 
 type CommitState uint8

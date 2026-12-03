@@ -17,6 +17,7 @@ import (
 	ingresschat "github.com/deLiseLINO/prism/internal/ingress/chat"
 	ingressmessages "github.com/deLiseLINO/prism/internal/ingress/messages"
 	ingressresponses "github.com/deLiseLINO/prism/internal/ingress/responses"
+	"github.com/deLiseLINO/prism/internal/promptcache"
 	"github.com/deLiseLINO/prism/internal/routing"
 	"github.com/deLiseLINO/prism/internal/stream"
 )
@@ -120,8 +121,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, proto protocol) {
 		s.writeParseError(w, proto, err)
 		return
 	}
+	cfg := s.cfg.Get().Config
 	facts.RequestID = execution.RequestID(newRequestID())
-	if sidecar, ok := s.visionSidecar(req); ok {
+	if sidecar, ok := s.visionSidecar(cfg.VisionSidecar, req); ok {
 		replaced, err := sidecar.describeImages(r.Context(), req)
 		if err != nil {
 			log.Printf("server: request %s vision sidecar provider=%q model=%q failed: %v", facts.RequestID, sidecar.target.Provider, sidecar.target.Model, err)
@@ -129,6 +131,12 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, proto protocol) {
 		} else {
 			req = replaced
 		}
+	}
+	// Chat Completions and Responses clients expect OpenAI's prompt caching;
+	// Messages clients place their own cache_control. Each Messages target
+	// adds the implicit breakpoints it allows.
+	if proto != protocolMessages {
+		promptcache.Prepare(&req)
 	}
 	start := s.clock.Now()
 	sink := s.newSink(w, proto, req, facts)

@@ -283,6 +283,7 @@ func cloneDocument(d Document) Document {
 		Hosts:           cloneMap(d.Hosts),
 		Integrations:    cloneMap(d.Integrations),
 		VisionSidecar:   d.VisionSidecar,
+		AutoPromptCache: cloneBool(d.AutoPromptCache),
 		Experimental:    cloneMap(d.Experimental),
 		ProviderRenames: append([]ProviderRename(nil), d.ProviderRenames...),
 		catalog:         d.catalog,
@@ -303,6 +304,7 @@ func cloneDocument(d Document) Document {
 			p.Enabled = &v
 		}
 		p.Discovery = cloneBool(p.Discovery)
+		p.AutoPromptCache = cloneBool(p.AutoPromptCache)
 		if p.Pool != nil {
 			pool := *p.Pool
 			p.Pool = &pool

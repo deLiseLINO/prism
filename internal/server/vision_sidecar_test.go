@@ -100,7 +100,7 @@ func TestVisionSidecarRequiresImageCapableTarget(t *testing.T) {
 		Model: "p2/text-model",
 		Input: []canon.Item{canon.Message{Content: []canon.Content{canon.ImageContent{}}}},
 	}
-	if _, ok := s.visionSidecar(req); ok {
+	if _, ok := s.visionSidecar(doc.VisionSidecar, req); ok {
 		t.Fatal("sidecar resolved for text-only target")
 	}
 }
