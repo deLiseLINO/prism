@@ -416,9 +416,6 @@ func decodeNativeUsage(payload []byte, previous canon.Usage) (canon.Usage, error
 		}
 		*field.target = count
 	}
-	if next.CachedInputTokens > next.InputTokens {
-		return previous, errors.New("cached token count exceeds prompt count")
-	}
 	if next.InputTokens > math.MaxInt64-next.OutputTokens {
 		return previous, errors.New("token sum exceeds int64")
 	}

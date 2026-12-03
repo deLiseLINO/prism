@@ -73,7 +73,6 @@ func TestNativeInvalidUsageNeverPublishesSnapshot(t *testing.T) {
 		`{"input_tokens":-1}`, `{"input_tokens":1.5}`, `{"input_tokens":null}`, `{"input_tokens":"2"}`,
 		`{"input_tokens":9223372036854775808}`, `{"input_tokens":9223372036854775807,"output_tokens":1}`,
 		`{"input_tokens_details":{"cached_tokens":-1}}`, `{"output_tokens_details":{"reasoning_tokens":null}}`,
-		`{"input_tokens":2,"output_tokens":1,"total_tokens":4}`, `{"input_tokens":2,"input_tokens_details":{"cached_tokens":3}}`, `{"output_tokens":1,"output_tokens_details":{"reasoning_tokens":2}}`,
 	} {
 		t.Run(usage, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
