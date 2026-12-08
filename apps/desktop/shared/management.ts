@@ -10,6 +10,7 @@ const MANAGEMENT_QUERY_KEYS: Record<string, true> = {
   force: true,
   range: true,
   limit: true,
+  verbose: true,
 }
 
 const MANAGEMENT_TIMEOUT_MS = 10_000
