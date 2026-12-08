@@ -78,7 +78,7 @@ describe('renderer api wrapper', () => {
     const out = await api.providers()
     expect(out.generation).toBe(7)
     expect(out.providers).toHaveLength(1)
-    expect(recorded[0]).toMatchObject({ method: 'GET', path: '/api/v1/providers' })
+    expect(recorded[0]).toMatchObject({ method: 'GET', path: '/api/v1/providers?verbose=true' })
   })
 
   it('maps create vs replace to POST vs PUT under the right paths', async () => {

@@ -174,7 +174,42 @@ func (p printer) providers(resp management.ProvidersResponse) error {
 	if err := p.table(headers, rows); err != nil {
 		return err
 	}
+	if err := p.providerFacts(resp); err != nil {
+		return err
+	}
 	return p.text("generation: " + fmt.Sprint(resp.Generation))
+}
+
+// providerFacts prints the resolved per-model facts a --verbose list carries;
+// a plain list has none and prints nothing here.
+func (p printer) providerFacts(resp management.ProvidersResponse) error {
+	var rows [][]string
+	for _, pr := range resp.Providers {
+		models := make([]string, 0, len(pr.ResolvedFacts))
+		for m := range pr.ResolvedFacts {
+			models = append(models, m)
+		}
+		sort.Strings(models)
+		for _, m := range models {
+			f := pr.ResolvedFacts[m]
+			image := "no"
+			if f.Image {
+				image = "yes"
+			}
+			rows = append(rows, []string{
+				pr.ID + "/" + m,
+				fmt.Sprintf("%d (%s)", f.ContextWindow, f.ContextSource),
+				fmt.Sprintf("%d (%s)", f.MaxOutput, f.MaxOutputSource),
+				image + " (" + f.ImageSource + ")",
+				strings.Join(f.Efforts, ","),
+				f.Wire,
+			})
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return p.table([]string{"MODEL", "CONTEXT", "MAX OUTPUT", "IMAGE", "EFFORTS", "WIRE"}, rows)
 }
 
 func (p printer) providerOne(resp management.ProviderMutationResponse) error {

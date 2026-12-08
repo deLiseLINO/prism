@@ -100,7 +100,7 @@ func (c *command) runStatus(ctx context.Context, rt *cliRuntime, p printer) erro
 		return err
 	}
 	accounts, aerr := rt.client.accountsList(ctx)
-	providers, perr := rt.client.providersList(ctx)
+	providers, perr := rt.client.providersList(ctx, false)
 	if aerr != nil {
 		return aerr
 	}
@@ -132,7 +132,7 @@ func (c *command) runDoctor(ctx context.Context, rt *cliRuntime, p printer) erro
 	if merr != nil {
 		return merr
 	}
-	providers, perr := rt.client.providersList(ctx)
+	providers, perr := rt.client.providersList(ctx, false)
 	if perr != nil {
 		return perr
 	}
@@ -364,7 +364,7 @@ func (c *command) runAccountRemove(ctx context.Context, rt *cliRuntime, p printe
 // the generation CAS so unrelated fields stay intact.
 
 func (c *command) providerPool(ctx context.Context, rt *cliRuntime) (management.ProvidersResponse, management.Provider, error) {
-	list, err := rt.client.providersList(ctx)
+	list, err := rt.client.providersList(ctx, false)
 	if err != nil {
 		return list, management.Provider{}, err
 	}
@@ -449,7 +449,7 @@ func (c *command) runAccountsSelect(ctx context.Context, rt *cliRuntime, p print
 // --- providers ---
 
 func (c *command) runProvidersList(ctx context.Context, rt *cliRuntime, p printer) error {
-	list, err := rt.client.providersList(ctx)
+	list, err := rt.client.providersList(ctx, c.verbose)
 	if err != nil {
 		return err
 	}
@@ -504,7 +504,7 @@ func (c *command) runProviderWrite(ctx context.Context, rt *cliRuntime, p printe
 	var err error
 	if c.verb == "providers-add" {
 		// add must not race an existing document: read generation first.
-		list, lerr := rt.client.providersList(ctx)
+		list, lerr := rt.client.providersList(ctx, false)
 		if lerr != nil {
 			return lerr
 		}
@@ -516,7 +516,7 @@ func (c *command) runProviderWrite(ctx context.Context, rt *cliRuntime, p printe
 		w.ExpectedGeneration = list.Generation
 		resp, err = rt.client.providersCreate(ctx, w)
 	} else {
-		list, lerr := rt.client.providersList(ctx)
+		list, lerr := rt.client.providersList(ctx, false)
 		if lerr != nil {
 			return lerr
 		}
@@ -544,7 +544,7 @@ func readAllStdin() (string, error) {
 }
 
 func (c *command) runProviderEnable(ctx context.Context, rt *cliRuntime, p printer) error {
-	list, err := rt.client.providersList(ctx)
+	list, err := rt.client.providersList(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -571,7 +571,7 @@ func (c *command) runProviderEnable(ctx context.Context, rt *cliRuntime, p print
 }
 
 func (c *command) runProviderRemove(ctx context.Context, rt *cliRuntime, p printer) error {
-	list, err := rt.client.providersList(ctx)
+	list, err := rt.client.providersList(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -592,7 +592,7 @@ func (c *command) runProviderRemove(ctx context.Context, rt *cliRuntime, p print
 }
 
 func (c *command) runProviderRename(ctx context.Context, rt *cliRuntime, p printer) error {
-	list, err := rt.client.providersList(ctx)
+	list, err := rt.client.providersList(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -648,7 +648,7 @@ func (c *command) runModelsList(ctx context.Context, rt *cliRuntime, p printer) 
 // the DisabledModels list. Absent models are preserved; enabling a model
 // removes it from the disabled list, disabling appends it.
 func (c *command) runModelsToggle(ctx context.Context, rt *cliRuntime, p printer) error {
-	list, err := rt.client.providersList(ctx)
+	list, err := rt.client.providersList(ctx, false)
 	if err != nil {
 		return err
 	}
