@@ -293,11 +293,19 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ModelsResponse{Models: out})
 }
 
+// providersList answers without the per-model resolvedImage/resolvedFacts
+// maps unless ?verbose=true: they are most of the body and only the desktop
+// views that render model facts read them.
 func (s *Server) providersList(w http.ResponseWriter, r *http.Request) {
+	verbose := r.URL.Query().Get("verbose") == "true"
 	snap := s.cfg.Get()
 	out := make([]Provider, 0, len(snap.Config.Providers))
 	for _, id := range sortedKeys(snap.Config.Providers) {
-		v, err := s.providerView(r.Context(), snap.Config, id, snap.Config.Providers[id])
+		view := s.providerSummary
+		if verbose {
+			view = s.providerView
+		}
+		v, err := view(r.Context(), snap.Config, id, snap.Config.Providers[id])
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", err.Error())
 			return
@@ -915,6 +923,18 @@ func fillUnknown(base, overlay config.DiscoveredFacts) config.DiscoveredFacts {
 }
 
 func (s *Server) providerView(ctx context.Context, doc config.Document, id string, p config.Provider) (Provider, error) {
+	v, err := s.providerSummary(ctx, doc, id, p)
+	if err != nil {
+		return Provider{}, err
+	}
+	doc.Providers = map[string]config.Provider{id: p}
+	v.ResolvedImage = resolvedImages(doc, id, p)
+	v.ResolvedFacts = resolvedFacts(doc, id, p)
+	return v, nil
+}
+
+// providerSummary is providerView without the resolved per-model facts.
+func (s *Server) providerSummary(ctx context.Context, _ config.Document, id string, p config.Provider) (Provider, error) {
 	state := "unset"
 	set, err := s.creds.Configured(ctx, id, p.APIKeyRef)
 	if err != nil {
@@ -923,7 +943,6 @@ func (s *Server) providerView(ctx context.Context, doc config.Document, id strin
 	if set {
 		state = "set"
 	}
-	doc.Providers = map[string]config.Provider{id: p}
 	return Provider{
 		ID:               id,
 		Wire:             string(p.Wire),
@@ -937,8 +956,6 @@ func (s *Server) providerView(ctx context.Context, doc config.Document, id strin
 		SyncedModels:     p.SyncedModels,
 		RawModels:        rawModelsForProvider(p),
 		Discovered:       p.Discovered,
-		ResolvedImage:    resolvedImages(doc, id, p),
-		ResolvedFacts:    resolvedFacts(doc, id, p),
 		ModelSettings:    p.ModelSettings,
 		Enabled:          p.Enabled,
 		Discovery:        p.Discovery,

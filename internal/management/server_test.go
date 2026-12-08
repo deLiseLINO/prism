@@ -1570,7 +1570,7 @@ func TestProviderViewUsesCatalogWhenListingIsSilent(t *testing.T) {
 	}, 0); err != nil {
 		t.Fatal(err)
 	}
-	rec := env.do(t, http.MethodGet, "/api/v1/providers", "")
+	rec := env.do(t, http.MethodGet, "/api/v1/providers?verbose=true", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -1662,7 +1662,7 @@ func TestProviderModelWireOverrideRoundTrip(t *testing.T) {
 		t.Fatalf("override on locked provider status = %d, want 400", rec.Code)
 	}
 
-	for _, p := range decodeBody[ProvidersResponse](t, env.do(t, http.MethodGet, "/api/v1/providers", "")).Providers {
+	for _, p := range decodeBody[ProvidersResponse](t, env.do(t, http.MethodGet, "/api/v1/providers?verbose=true", "")).Providers {
 		if p.ID != "codex" {
 			continue
 		}

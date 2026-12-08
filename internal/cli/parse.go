@@ -42,6 +42,7 @@ type command struct {
 	enable            bool
 	renameTo          string
 	dryRun            bool
+	verbose           bool
 
 	// connect
 	link      string
@@ -148,6 +149,7 @@ func usageFail(help string, format string, a ...any) error {
 func globalFlags() map[string]bool {
 	return map[string]bool{
 		"json":                false,
+		"verbose":             false,
 		"no-open":             false,
 		"session":             true,
 		"version":             true,
@@ -229,7 +231,7 @@ var helpAccounts = `Usage: prism accounts list [--json]
        prism accounts select <provider> <account> [--json]
 `
 
-var helpProviders = `Usage: prism providers list [--json]
+var helpProviders = `Usage: prism providers list [--verbose] [--json]
        prism providers add <id> --wire <wire> [--endpoint URL] [--fallback-url URL ...]
                               [--spread] [--no-discovery]
                               [--default-model M] [--model M ...]
@@ -489,6 +491,7 @@ func parseProviders(args []string, spec map[string]bool) (*command, error) {
 		if len(pos) != 0 {
 			return nil, usageFail(helpProviders, "providers list takes no arguments")
 		}
+		cmd.verbose = fs.has("verbose")
 		return cmd, nil
 	case "add", "edit":
 		if len(pos) != 1 {

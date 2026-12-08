@@ -142,7 +142,7 @@ export const api = {
     return call('GET', '/api/v1/models')
   },
   providers(): Promise<ProvidersView> {
-    return call('GET', '/api/v1/providers')
+    return call('GET', '/api/v1/providers?verbose=true')
   },
   createProvider(body: ProviderWrite): Promise<ProviderMutationResponse> {
     return call('POST', '/api/v1/providers', body)

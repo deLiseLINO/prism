@@ -49,6 +49,8 @@ export interface ProviderView {
   // other wire, so old clients parse unchanged.
   readonly rawModels?: readonly string[]
   readonly discovered?: Readonly<Record<string, DiscoveredFacts>>
+  // GET /api/v1/providers fills these two only with ?verbose=true; provider
+  // mutation responses always carry them.
   readonly resolvedImage?: Readonly<Record<string, boolean>>
   readonly resolvedFacts?: Readonly<Record<string, ResolvedFacts>>
   readonly modelSettings?: Readonly<Record<string, ModelSettingsView>>

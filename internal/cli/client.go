@@ -123,12 +123,19 @@ func (c *client) send(ctx context.Context, method, path string, body any) ([]byt
 		return nil, 0, exitErr(exitUnreach, "daemon unreachable at %s: %v", c.base, err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, 0, exitErr(exitFailure, "read response: %v", err)
 	}
+	if len(raw) > maxResponseBytes {
+		return nil, 0, exitErr(exitMalformed, "response from daemon exceeds %d MiB", maxResponseBytes>>20)
+	}
 	return raw, resp.StatusCode, nil
 }
+
+// maxResponseBytes caps one daemon reply. The daemon is local and trusted;
+// the cap only stops a runaway body, so it sits far above any real config.
+const maxResponseBytes = 64 << 20
 
 func apiErrorFrom(status int, raw []byte) *apiError {
 	ae := &apiError{status: status}
@@ -164,9 +171,15 @@ func (c *client) models(ctx context.Context) (management.ModelsResponse, error) 
 	return out, err
 }
 
-func (c *client) providersList(ctx context.Context) (management.ProvidersResponse, error) {
+// providersList reads every provider; verbose adds the resolved per-model
+// facts, which only `providers list --verbose` prints.
+func (c *client) providersList(ctx context.Context, verbose bool) (management.ProvidersResponse, error) {
+	path := "/api/v1/providers"
+	if verbose {
+		path += "?verbose=true"
+	}
 	var out management.ProvidersResponse
-	err := c.call(ctx, http.MethodGet, "/api/v1/providers", nil, &out)
+	err := c.call(ctx, http.MethodGet, path, nil, &out)
 	return out, err
 }
 

@@ -477,6 +477,54 @@ func TestMalformedServerJSONExitCode(t *testing.T) {
 	}
 }
 
+// A daemon reply bigger than the old 1 MiB cap still decodes, and one past
+// the cap fails with a size message instead of a truncated-JSON error.
+func TestLargeDaemonResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int
+		code int
+		want string
+	}{
+		{"over 1 MiB", 2 << 20, exitOK, "generation: 1"},
+		{"at cap", maxResponseBytes, exitOK, "generation: 1"},
+		{"past cap", maxResponseBytes + 1, exitMalformed, "exceeds 64 MiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			head := `{"generation":1,"providers":[{"id":"big","wire":"chat","credential":{"state":"set"},"baseUrl":"`
+			tail := `"}]}`
+			body := head + strings.Repeat("x", tc.size-len(head)-len(tail)) + tail
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, body)
+			}))
+			t.Cleanup(ts.Close)
+			env := &daemonEnv{}
+			env.rt = &cliRuntime{baseURL: ts.URL, stdout: &env.stdout, stderr: &env.stderr, client: newClient(ts.URL)}
+			code, out, errOut := env.runCLI(t, "providers", "list")
+			if code != tc.code || !strings.Contains(out+errOut, tc.want) {
+				t.Fatalf("code=%d want %d; stdout tail=%q stderr=%q", code, tc.code, out[max(0, len(out)-80):], errOut)
+			}
+		})
+	}
+}
+
+// Plain `providers list` leaves the resolved model facts out of the request
+// and the output; --verbose asks the daemon for them and prints them.
+func TestProvidersListVerbose(t *testing.T) {
+	env := newDaemonEnv(t, nil)
+	code, out, _ := env.runCLI(t, "providers", "list", "--json")
+	if code != exitOK || strings.Contains(out, "resolvedFacts") {
+		t.Fatalf("plain list code=%d carries facts: %q", code, out)
+	}
+	code, out, errOut := env.runCLI(t, "providers", "list", "--verbose")
+	if code != exitOK {
+		t.Fatalf("verbose code=%d stderr=%s", code, errOut)
+	}
+	if !strings.Contains(out, "MAX OUTPUT") || !strings.Contains(out, "custom-resp/m-a") {
+		t.Fatalf("verbose list lacks facts table: %q", out)
+	}
+}
+
 func TestStaleGenerationConflictExitCode(t *testing.T) {
 	// 409 stale_generation from the daemon must map to exit 3 with a re-run hint.
 	env := newDaemonEnv(t, nil)
@@ -740,7 +788,7 @@ func TestProvidersListAndAddEditRoundTrip(t *testing.T) {
 
 func (e *daemonEnv) clientList(t *testing.T) (management.ProvidersResponse, error) {
 	t.Helper()
-	return e.rt.client.providersList(context.Background())
+	return e.rt.client.providersList(context.Background(), false)
 }
 
 func TestProvidersEnableDisableRoundTrip(t *testing.T) {
