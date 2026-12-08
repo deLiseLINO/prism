@@ -38,7 +38,7 @@ beforeEach(() => {
         providers = [provider('codex', pool.pinnedAccount)]
         return { ok: true, status: 200, body: { generation: 2, provider: providers[0] } }
       }
-      if (request.path === '/api/v1/providers') {
+      if (request.path === '/api/v1/providers?verbose=true') {
         return { ok: true, status: 200, body: { generation: 1, providers } }
       }
       if (request.path === '/api/v1/usage') {
