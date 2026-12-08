@@ -239,7 +239,6 @@ func TestUnsupportedCanonicalContentFailsPreDispatch(t *testing.T) {
 	}{
 		{"image in assistant message", canon.Request{Model: "m", Input: []canon.Item{canon.Message{Role: canon.RoleAssistant, Content: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}}}},
 		{"image in instructions", canon.Request{Model: "m", Instructions: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}},
-		{"image in tool result", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionOutput{CallID: "call", Output: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}}}},
 		{"function call without call id", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionCall{Name: "f"}}}},
 		{"tool result without call id", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionOutput{Output: []canon.Content{canon.TextContent{Text: "x"}}}}}},
 		{"allowed tool choice", canon.Request{Model: "m", ToolChoice: canon.ToolAllowed{Mode: canon.AllowedAuto, Tools: []canon.ToolName{"f"}}}},
@@ -273,6 +272,65 @@ func TestUnsupportedCanonicalContentFailsPreDispatch(t *testing.T) {
 	}
 	if requests != 0 {
 		t.Fatalf("unsupported content dispatched %d upstream requests", requests)
+	}
+}
+
+// Chat Completions allows only text in a "tool" reply, so an image a tool
+// returned follows the tool results in a user message, where the model sees it
+// next to the result it belongs to.
+func TestToolResultImagesFollowToolResults(t *testing.T) {
+	png := []byte{0x89, 0x50}
+	req := canon.Request{
+		Model: "m",
+		Input: []canon.Item{
+			canon.FunctionCall{CallID: "call_1", Name: "screenshot", Arguments: []byte(`{}`)},
+			canon.FunctionOutput{CallID: "call_1", Output: []canon.Content{
+				canon.TextContent{Text: "captured"},
+				canon.ImageContent{MIMEType: "image/png", Data: png, Detail: "high"},
+			}},
+			canon.FunctionCall{CallID: "call_2", Name: "read", Arguments: []byte(`{}`)},
+			canon.FunctionOutput{CallID: "call_2", Output: []canon.Content{canon.TextContent{Text: "file body"}}},
+		},
+	}
+	r := New(staticKey, Options{})
+	up, err := r.buildUpstream(testTarget("https://example.com"), "sk-test", req, execution.Facts{})
+	if err != nil {
+		t.Fatalf("buildUpstream: %v", err)
+	}
+	want := `{"model":"m","messages":[` +
+		`{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"screenshot","arguments":"{}"}}]},` +
+		`{"role":"tool","content":"captured","tool_call_id":"call_1"},` +
+		`{"role":"user","content":[{"type":"text","text":"Image output from the preceding tool result:"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVA=","detail":"high"}}]},` +
+		`{"role":"assistant","tool_calls":[{"id":"call_2","type":"function","function":{"name":"read","arguments":"{}"}}]},` +
+		`{"role":"tool","content":"file body","tool_call_id":"call_2"}` +
+		`],"stream":false}`
+	if string(up.Body) != want {
+		t.Fatalf("body =\n%s\nwant\n%s", up.Body, want)
+	}
+}
+
+// Two tool results in a row share one user message, so the images stay in the
+// order the results produced them.
+func TestToolResultImagesOfOneRunShareOneMessage(t *testing.T) {
+	req := canon.Request{
+		Model: "m",
+		Input: []canon.Item{
+			canon.FunctionCall{CallID: "a", Name: "shot", Arguments: []byte(`{}`)},
+			canon.FunctionCall{CallID: "b", Name: "shot", Arguments: []byte(`{}`)},
+			canon.FunctionOutput{CallID: "a", Output: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}},
+			canon.FunctionOutput{CallID: "b", Output: []canon.Content{canon.ImageContent{MIMEType: "image/jpeg", Data: []byte{2}}}},
+		},
+	}
+	r := New(staticKey, Options{})
+	up, err := r.buildUpstream(testTarget("https://example.com"), "sk-test", req, execution.Facts{})
+	if err != nil {
+		t.Fatalf("buildUpstream: %v", err)
+	}
+	if n := strings.Count(string(up.Body), `"role":"user"`); n != 1 {
+		t.Fatalf("tool result images landed in %d user messages, want 1: %s", n, up.Body)
+	}
+	if !strings.Contains(string(up.Body), "data:image/png;base64,AQ==") || !strings.Contains(string(up.Body), "data:image/jpeg;base64,Ag==") {
+		t.Fatalf("body lost an image: %s", up.Body)
 	}
 }
 
