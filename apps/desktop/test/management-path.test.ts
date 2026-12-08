@@ -15,6 +15,9 @@ describe('management path validation', () => {
         path: '/api/v1/providers/custom?expectedGeneration=7',
       }),
     ).toMatchObject({ path: '/api/v1/providers/custom?expectedGeneration=7' })
+    expect(validateManagementCall({ method: 'GET', path: '/api/v1/providers?verbose=true' })).toMatchObject({
+      path: '/api/v1/providers?verbose=true',
+    })
     expect(
       validateManagementCall({
         method: 'POST',
