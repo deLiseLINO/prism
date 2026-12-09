@@ -212,7 +212,7 @@ func (r *Runner) run(ctx context.Context, req provider.RunRequest, sink provider
 			return failure
 		}
 		if resp.StatusCode == http.StatusOK {
-			result := r.stream(resp, sink)
+			result := r.stream(resp, req.Progress, sink)
 			observe(resp.StatusCode, result)
 			cancel()
 			return result
@@ -285,9 +285,9 @@ func (r *Runner) run(ctx context.Context, req provider.RunRequest, sink provider
 	}
 }
 
-func (r *Runner) stream(resp *http.Response, sink provider.Sink) error {
+func (r *Runner) stream(resp *http.Response, progress provider.Progress, sink provider.Sink) error {
 	defer resp.Body.Close()
-	return DecodeStream(resp.Body, sink.Emit)
+	return DecodeStream(provider.LiveBody(resp.Body, progress), sink.Emit)
 }
 
 func isTimeout(err error) bool {

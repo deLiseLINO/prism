@@ -32,7 +32,7 @@ CASES = {
     "delayed": ({"firstProgressMs": 1000, "idleMs": 100}, "completed"),
     "first-expired": ({"firstProgressMs": 100, "idleMs": 1000}, "upstream_stall"),
     "idle-expired": ({"firstProgressMs": 1000, "idleMs": 100}, "upstream_stall"),
-    "heartbeats": ({"firstProgressMs": 100, "idleMs": 1000}, "upstream_stall"),
+    "heartbeats": ({"firstProgressMs": 100, "idleMs": 100}, "completed"),
     "created-only": ({"firstProgressMs": 1000, "idleMs": 100}, "completed"),
     "progressing": ({"firstProgressMs": 1000, "idleMs": 200}, "completed"),
     "disabled": ({"firstProgressMs": 0, "idleMs": 0}, "completed"),
