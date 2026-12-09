@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -16,11 +17,13 @@ const DefaultWait = 300 * time.Second
 const WaitOff = time.Duration(-1)
 
 // WaitPolicy bounds a streaming attempt. FirstProgress covers silence before
-// the first useful upstream frame, including time spent waiting for headers.
-// Idle covers silence after that frame and stays disarmed until the frame
-// arrives, so a shorter idle budget cannot cut a longer first budget. With
-// the first budget off and idle on, no timer runs until the first useful
-// frame. Both off means no timer.
+// the first upstream activity, including time spent waiting for headers.
+// Idle covers silence after that and stays disarmed until it arrives, so a
+// shorter idle budget cannot cut a longer first budget. Any bytes read from
+// the upstream body count as activity, keep-alive comments and heartbeat
+// events included: a connected upstream that is still thinking is not
+// stalled. With the first budget off and idle on, no timer runs until the
+// first activity. Both off means no timer.
 type WaitPolicy struct {
 	FirstProgress time.Duration
 	Idle          time.Duration
@@ -42,14 +45,35 @@ func resolveBudget(d time.Duration) time.Duration {
 }
 
 // Progress reports raw upstream activity that the decoder does not emit as a
-// canon event. Canon events are marked by the waiting sink, so adapters must
-// not mark those again.
+// canon event.
 type Progress interface{ Mark() }
 
 func Mark(p Progress) {
 	if p != nil {
 		p.Mark()
 	}
+}
+
+// LiveBody marks progress on every read that returns bytes, so heartbeats
+// and SSE comments keep the waiting budget open.
+func LiveBody(r io.Reader, p Progress) io.Reader {
+	if p == nil {
+		return r
+	}
+	return liveBody{r: r, p: p}
+}
+
+type liveBody struct {
+	r io.Reader
+	p Progress
+}
+
+func (b liveBody) Read(buf []byte) (int, error) {
+	n, err := b.r.Read(buf)
+	if n > 0 {
+		b.p.Mark()
+	}
+	return n, err
 }
 
 // Waiting bounds one attempt. Chat and responses calls are bounded only when

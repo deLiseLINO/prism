@@ -176,9 +176,9 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 		return upstreamError(resp)
 	}
 	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "application/json" {
-		return r.streamDocument(resp.Body, sink, customToolNames(req.Request.Tools))
+		return r.streamDocument(provider.LiveBody(resp.Body, req.Progress), sink, customToolNames(req.Request.Tools))
 	}
-	return r.stream(resp.Body, sink, customToolNames(req.Request.Tools))
+	return r.stream(provider.LiveBody(resp.Body, req.Progress), sink, customToolNames(req.Request.Tools))
 }
 
 func (r *Runner) buildRequest(req provider.RunRequest) (*outbound, error) {

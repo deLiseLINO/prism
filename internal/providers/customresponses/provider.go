@@ -147,7 +147,7 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 		return r.httpError(resp)
 	}
 	if req.Request.Stream && !isJSONBody(resp.Header.Get("Content-Type")) {
-		return r.runStream(resp.Body, sink)
+		return r.runStream(provider.LiveBody(resp.Body, req.Progress), sink)
 	}
 	return r.runAggregate(resp.Body, sink)
 }

@@ -35,7 +35,7 @@ func waitUpstream(t *testing.T, headerDelay time.Duration, heartbeats bool) *htt
 			fmt.Fprint(w, chatSSEDone)
 			return
 		}
-		for {
+		for deadline := time.Now().Add(400 * time.Millisecond); time.Now().Before(deadline); {
 			fmt.Fprint(w, ": ping\n\n")
 			w.(http.Flusher).Flush()
 			select {
@@ -44,6 +44,7 @@ func waitUpstream(t *testing.T, headerDelay time.Duration, heartbeats bool) *htt
 				return
 			}
 		}
+		fmt.Fprint(w, chatSSEDone)
 	}))
 	t.Cleanup(ts.Close)
 	return ts
@@ -114,15 +115,14 @@ func TestDelayedHeadersStallUnderShortFirstBudget(t *testing.T) {
 	}
 }
 
-func TestHeartbeatOnlyStreamIsStillBounded(t *testing.T) {
+func TestHeartbeatsKeepSilentUpstreamAlive(t *testing.T) {
 	store := &fakeUsageStore{}
-	start := time.Now()
-	postStream(t, waitUpstream(t, 0, true), store,
-		chatPlan(provider.WaitPolicy{FirstProgress: 150 * time.Millisecond, Idle: 5 * time.Second}))
-	if time.Since(start) > 3*time.Second {
-		t.Fatalf("heartbeat-only stream ran %s, want bounded by first budget", time.Since(start))
+	body := postStream(t, waitUpstream(t, 0, true), store,
+		chatPlan(provider.WaitPolicy{FirstProgress: 150 * time.Millisecond, Idle: 150 * time.Millisecond}))
+	if !strings.Contains(body, "late answer") || strings.Contains(body, "upstream_stall") {
+		t.Fatalf("heartbeats did not keep the stream alive:\n%s", body)
 	}
-	if status, reason := lastUsage(t, store); status != "incomplete" || reason != "upstream_stall" {
-		t.Fatalf("usage = %q/%q, want incomplete/upstream_stall", status, reason)
+	if status, _ := lastUsage(t, store); status != "completed" {
+		t.Fatalf("usage status = %q, want completed", status)
 	}
 }

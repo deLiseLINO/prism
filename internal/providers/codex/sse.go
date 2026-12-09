@@ -36,7 +36,6 @@ type streamedItem struct {
 }
 type Decoder struct {
 	sink      func(canon.Event) error
-	progress  func()
 	warnings  []string
 	sawUsage  canon.Usage
 	done      bool
@@ -47,10 +46,9 @@ type Decoder struct {
 func NewDecoder(sink func(canon.Event) error) *Decoder {
 	return &Decoder{sink: sink, items: make(map[canon.ItemID]*streamedItem)}
 }
-func (d *Decoder) OnProgress(fn func()) { d.progress = fn }
-func (d *Decoder) Warnings() []string   { return d.warnings }
-func (d *Decoder) Usage() canon.Usage   { return d.sawUsage }
-func (d *Decoder) Done() bool           { return d.done }
+func (d *Decoder) Warnings() []string { return d.warnings }
+func (d *Decoder) Usage() canon.Usage { return d.sawUsage }
+func (d *Decoder) Done() bool         { return d.done }
 
 func (d *Decoder) Decode(r io.Reader) error {
 	br := bufio.NewReader(r)
@@ -153,9 +151,6 @@ func (d *Decoder) frame(data []byte) error {
 			return d.protocolError(errors.New("malformed delta"))
 		}
 		if raw.Type == "response.reasoning_text.delta" {
-			if *e.Delta != "" && d.progress != nil {
-				d.progress()
-			}
 			return nil
 		}
 		if e.ItemID == "" {

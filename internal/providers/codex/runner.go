@@ -115,8 +115,7 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 		}
 		return nil
 	})
-	decoder.OnProgress(func() { provider.Mark(req.Progress) })
-	if err := decoder.Decode(resp.Body); err != nil {
+	if err := decoder.Decode(provider.LiveBody(resp.Body, req.Progress)); err != nil {
 		var wrapped sinkWrap
 		if errors.As(err, &wrapped) {
 			return wrapped.cause

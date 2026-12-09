@@ -36,10 +36,7 @@ func fieldValue(line, field string) (string, bool) {
 	return rest[1:], true
 }
 
-// readFrames splits an SSE body into data frames. alive runs for every line
-// the upstream sends, comments included, so a quiet but connected upstream
-// still counts as live for the stall watchdog.
-func readFrames(r io.Reader, alive func(), handle func(sseFrame) error) error {
+func readFrames(r io.Reader, handle func(sseFrame) error) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), maxFrameLine)
 	var data []string
@@ -53,7 +50,6 @@ func readFrames(r io.Reader, alive func(), handle func(sseFrame) error) error {
 	}
 	for sc.Scan() {
 		line := strings.TrimSuffix(sc.Text(), "\r")
-		alive()
 		if strings.HasPrefix(line, ":") {
 			continue
 		}
@@ -108,9 +104,9 @@ type streamer struct {
 	emitted    bool
 }
 
-func (r *Runner) runStream(body io.Reader, progress provider.Progress, sink provider.Sink, custom customTools, retryFault bool) error {
+func (r *Runner) runStream(body io.Reader, sink provider.Sink, custom customTools, retryFault bool) error {
 	st := &streamer{sink: sink, custom: custom, retryFault: retryFault}
-	err := readFrames(body, func() { provider.Mark(progress) }, st.handleFrame)
+	err := readFrames(body, st.handleFrame)
 	if errors.Is(err, errModelFault) {
 		return err
 	}
