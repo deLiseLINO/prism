@@ -160,7 +160,7 @@ func (r *Runner) runOnce(ctx context.Context, req provider.RunRequest, up *upstr
 		return openaierr.HTTPError(resp, "customchat")
 	}
 	if req.Request.Stream && !isJSONBody(resp.Header.Get("Content-Type")) {
-		return r.runStream(resp.Body, sink, custom, retryFault)
+		return r.runStream(resp.Body, req.Progress, sink, custom, retryFault)
 	}
 	return r.runAggregate(resp.Body, sink, custom, retryFault)
 }
