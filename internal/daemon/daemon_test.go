@@ -396,7 +396,7 @@ func TestIntegrationModelsResolveContextWindows(t *testing.T) {
 	}
 }
 
-func TestIntegrationModelsDoNotTreatSidecarAsImage(t *testing.T) {
+func TestIntegrationModelsAdvertiseImagesWhileSidecarActive(t *testing.T) {
 	dir := t.TempDir()
 	m, err := config.Open(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -404,40 +404,40 @@ func TestIntegrationModelsDoNotTreatSidecarAsImage(t *testing.T) {
 	}
 	on := true
 	off := false
-	window := 128000
-	if _, err := m.Update(config.Document{
+	doc := config.Document{
 		Version: config.SchemaVersion,
 		Providers: map[string]config.Provider{
 			"router": {
 				Wire:    config.WireOpenAIChat,
 				BaseURL: "http://up.example/v1",
-				Models:  []string{"text", "listed", "forced-off"},
+				Models:  []string{"text", "listed"},
 				Discovered: map[string]config.DiscoveredFacts{
-					"listed":     {ContextWindow: &window, Image: &on},
-					"forced-off": {Image: &on},
-					"text":       {Image: &off},
-				},
-				ModelSettings: map[string]config.ModelSettings{
-					"forced-off": {ImageInput: &off},
+					"listed": {Image: &on},
+					"text":   {Image: &off},
 				},
 			},
 		},
 		VisionSidecar: config.VisionSidecarSettings{Enabled: true, Target: "router/listed"},
-	}, 0); err != nil {
+	}
+	if _, err := m.Update(doc, 0); err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]integrations.Model{}
-	for _, model := range integrationModels(m)() {
-		got[model.ID] = model
+	images := func() map[string]bool {
+		got := map[string]bool{}
+		for _, model := range integrationModels(m)() {
+			got[model.ID] = model.ImageInput
+		}
+		return got
 	}
-	if got["router/text"].ImageInput {
-		t.Fatal("sidecar enabled marked a text-only model image-capable")
+	if got := images(); !got["router/text"] || !got["router/listed"] {
+		t.Fatalf("sidecar active: images = %v, want every model image-capable", got)
 	}
-	if !got["router/listed"].ImageInput || got["router/listed"].ContextWindow != 128000 {
-		t.Fatalf("listed = %+v, want image and discovered window", got["router/listed"])
+	doc.VisionSidecar.Enabled = false
+	if _, err := m.Update(doc, m.Get().Generation); err != nil {
+		t.Fatal(err)
 	}
-	if got["router/forced-off"].ImageInput {
-		t.Fatal("explicit false override lost to discovered image")
+	if got := images(); got["router/text"] || !got["router/listed"] {
+		t.Fatalf("sidecar off: images = %v, want only the listed model", got)
 	}
 }
 

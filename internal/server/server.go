@@ -65,6 +65,8 @@ type Server struct {
 	onWarn    func(responses.Warning)
 	usage     usage.Store
 
+	descriptions *imageDescriptions
+
 	ingressResponses *responses.Ingress
 	ingressChat      ingresschat.Ingress
 	ingressMessages  ingressmessages.Ingress
@@ -99,6 +101,8 @@ func New(opts Options) *Server {
 		group:     group,
 		onWarn:    onWarn,
 		usage:     opts.Usage,
+
+		descriptions: newImageDescriptions(clock),
 	}
 	rlog := opts.RequestLog
 	if rlog == nil {

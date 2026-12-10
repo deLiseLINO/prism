@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
-	"log"
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
@@ -70,22 +69,12 @@ func (s *Server) visionSidecar(cfg config.VisionSidecarSettings, req canon.Reque
 	return &visionSidecar{server: s, target: target}, true
 }
 
-func (v *visionSidecar) describeImages(ctx context.Context, req canon.Request) (canon.Request, error) {
-	images := canon.CollectImages(req)
-	if len(images) == 0 {
-		return req, nil
-	}
-	descriptions := make([]string, len(images))
-	for i, img := range images {
-		text, err := v.describeImage(ctx, img)
-		if err != nil {
-			log.Printf("server: vision sidecar provider=%q model=%q image=%d description failed: %v", v.target.Provider, v.target.Model, i, err)
-			descriptions[i] = descriptionUnavailableNote
-			continue
-		}
-		descriptions[i] = text
-	}
-	return applyImageDescriptions(req, descriptions), nil
+func (v *visionSidecar) describeImages(ctx context.Context, req canon.Request) canon.Request {
+	target := string(v.target.Provider) + "/" + string(v.target.Model)
+	v.server.descriptions.prepare(ctx, target, canon.CollectImages(req), v.describeImage)
+	return applyImageDescriptions(req, func(img canon.ImageContent) string {
+		return v.server.descriptions.text(target, img)
+	})
 }
 
 func (v *visionSidecar) describeImage(ctx context.Context, img canon.ImageContent) (string, error) {
@@ -140,18 +129,13 @@ func imageRef(img canon.ImageContent) string {
 	return fmt.Sprintf("image-%x.%s", h.Sum64(), subtype)
 }
 
-func applyImageDescriptions(req canon.Request, descriptions []string) canon.Request {
-	idx := 0
+func applyImageDescriptions(req canon.Request, describe func(canon.ImageContent) string) canon.Request {
 	replace := func(c canon.Content) canon.Content {
 		img, ok := c.(canon.ImageContent)
 		if !ok {
 			return c
 		}
-		if idx >= len(descriptions) {
-			return canon.TextContent{Text: "[image description unavailable]", Cache: img.Cache}
-		}
-		text := strings.ReplaceAll(descriptions[idx], "</image>", "<\\/image>")
-		idx++
+		text := strings.ReplaceAll(describe(img), "</image>", "<\\/image>")
 		return canon.TextContent{Text: "<image path=\"attachment://" + imageRef(img) + "\">\n" + text + "\n</image>", Cache: img.Cache}
 	}
 	if len(req.Instructions) > 0 {
@@ -169,7 +153,8 @@ func applyImageDescriptions(req canon.Request, descriptions []string) canon.Requ
 			for j, c := range it.Content {
 				content[j] = replace(c)
 			}
-			input[i] = canon.Message{ID: it.ID, Role: it.Role, Content: content}
+			it.Content = content
+			input[i] = it
 		case canon.FunctionOutput:
 			output := make([]canon.Content, len(it.Output))
 			for j, c := range it.Output {

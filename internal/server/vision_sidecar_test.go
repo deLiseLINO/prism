@@ -30,6 +30,15 @@ func testVisionSidecarDoc() config.Document {
 	}
 }
 
+func sequence(texts ...string) func(canon.ImageContent) string {
+	i := 0
+	return func(canon.ImageContent) string {
+		text := texts[i]
+		i++
+		return text
+	}
+}
+
 func TestApplyImageDescriptionsReplacesImages(t *testing.T) {
 	req := canon.Request{
 		Instructions: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}},
@@ -43,7 +52,7 @@ func TestApplyImageDescriptionsReplacesImages(t *testing.T) {
 			},
 		},
 	}
-	out := applyImageDescriptions(req, []string{"first", "second"})
+	out := applyImageDescriptions(req, sequence("first", "second"))
 	if _, ok := out.Instructions[0].(canon.ImageContent); ok {
 		t.Fatal("instructions image was not replaced")
 	}
@@ -68,7 +77,7 @@ func TestApplyImageDescriptionsReplacesToolOutputImages(t *testing.T) {
 		if got := canon.CollectImages(req); len(got) != 1 {
 			t.Fatalf("custom=%t images=%d", custom, len(got))
 		}
-		out := applyImageDescriptions(req, []string{"tool result"})
+		out := applyImageDescriptions(req, sequence("tool result"))
 		var id canon.ItemID
 		var callID canon.CallID
 		var content []canon.Content
@@ -107,7 +116,7 @@ func TestVisionSidecarRequiresImageCapableTarget(t *testing.T) {
 
 func TestApplyImageDescriptionsEscapesClosingTag(t *testing.T) {
 	req := canon.Request{Input: []canon.Item{canon.Message{Content: []canon.Content{canon.ImageContent{}}}}}
-	out := applyImageDescriptions(req, []string{"contains </image> marker"})
+	out := applyImageDescriptions(req, sequence("contains </image> marker"))
 	text := out.Input[0].(canon.Message).Content[0].(canon.TextContent)
 	if strings.Count(text.Text, "</image>") != 1 {
 		t.Fatalf("replacement = %q, want escaped description and single closing tag", text.Text)
@@ -281,7 +290,7 @@ func TestVisionSidecarEmptyDescriptionFallsBackToNote(t *testing.T) {
 func TestApplyImageDescriptionsIsContentAddressed(t *testing.T) {
 	img := canon.ImageContent{MIMEType: "image/png", Data: []byte{7}}
 	req := canon.Request{Input: []canon.Item{canon.Message{Content: []canon.Content{img, img}}}}
-	out := applyImageDescriptions(req, []string{"first", "second"})
+	out := applyImageDescriptions(req, sequence("first", "second"))
 	m := out.Input[0].(canon.Message)
 	first := m.Content[0].(canon.TextContent).Text
 	second := m.Content[1].(canon.TextContent).Text
@@ -349,5 +358,42 @@ func TestVisionSidecarRunsForMixedVisionTextPlan(t *testing.T) {
 	text, ok := contents[1].(canon.TextContent)
 	if !ok || !strings.Contains(text.Text, "a blue circle") {
 		t.Fatalf("main content = %#v, want sidecar description", contents[1])
+	}
+}
+
+func TestVisionSidecarDescribesHistoryOnceAcrossTurns(t *testing.T) {
+	visionRunner := &recordingRunner{runner: &fakeRunner{scripts: []fakeScript{{events: []canon.Event{
+		visionSidecarAssistantEvent("a red square"),
+		canon.TurnFinished{Status: canon.Completed()},
+	}}}}}
+	done := fakeScript{events: []canon.Event{canon.TurnFinished{Status: canon.Completed()}}}
+	mainRunner := &recordingRunner{runner: &fakeRunner{scripts: []fakeScript{done, done}}}
+	plans := map[canon.ModelID]routing.Plan{
+		"p1/vision-model": {Targets: []provider.Target{{Provider: "p1", Model: "vision-model", ImageInput: true}}},
+		"main/text-model": {Targets: []provider.Target{{Provider: "p2", Model: "text-model"}}},
+	}
+	h := newTestServer(t, nil, plans, func(reg *provider.Registry) {
+		if err := reg.Register("p1", visionRunner); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.Register("p2", mainRunner); err != nil {
+			t.Fatal(err)
+		}
+	})
+	setConfig(t, h, testVisionSidecarDoc())
+	img := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	body := fmt.Sprintf(`{"model":"main/text-model","stream":false,"messages":[{"role":"user","content":[{"type":"text","text":"read"},{"type":"image_url","image_url":{"url":"data:image/png;base64,%s"}}]}]}`, img)
+	for turn := range 2 {
+		rec := postJSON(t, h, "/v1/chat/completions", body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("turn %d status = %d, body = %s", turn, rec.Code, rec.Body.String())
+		}
+		contents := mainRunner.reqs[turn].Request.Input[0].(canon.Message).Content
+		if text, ok := contents[1].(canon.TextContent); !ok || !strings.Contains(text.Text, "a red square") {
+			t.Fatalf("turn %d content = %#v, want cached description", turn, contents[1])
+		}
+	}
+	if len(visionRunner.reqs) != 1 {
+		t.Fatalf("vision calls = %d, want 1", len(visionRunner.reqs))
 	}
 }
