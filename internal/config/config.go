@@ -733,6 +733,23 @@ type VisionSidecarSettings struct {
 	Target  string `json:"target,omitempty"`
 }
 
+// VisionSidecarActive reports whether images sent to text-only models are
+// described by an enabled, image-capable sidecar target.
+func (d Document) VisionSidecarActive() bool {
+	if !d.VisionSidecar.Enabled || d.VisionSidecar.Target == "" {
+		return false
+	}
+	providerID, model, ok := strings.Cut(d.VisionSidecar.Target, "/")
+	if !ok {
+		return false
+	}
+	p, ok := d.Providers[providerID]
+	if ok && (!p.IsEnabled() || contains(p.DisabledModels, model)) {
+		return false
+	}
+	return d.ResolveImageInput(providerID, model)
+}
+
 func (d Document) validateVisionSidecar() error {
 	v := d.VisionSidecar.Target
 	if v == "" {

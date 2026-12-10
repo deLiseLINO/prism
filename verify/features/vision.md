@@ -7,7 +7,10 @@ Image-capable models receive image input directly. When an image request routes 
 - Image capability comes from the model settings override when present, otherwise the catalog value.
 - The Overview sidecar card requires the experimental `visionSidecar` flag. It lists eligible enabled image-capable targets.
 - The sidecar description request uses the normal router and a canonical non-streaming request. There is no universal responses-only provider requirement.
-- Enabling the sidecar does not mark other models image-capable in generated client configs.
+- While the sidecar is active, generated client configs mark every model image-capable, the same as `/v1/models`. Otherwise a client drops the image before it reaches Prism.
+- Each image is described once per sidecar target. The daemon keeps the last 512 descriptions in memory, so a history replayed on every turn costs no new requests.
+- Up to 4 descriptions run at once, newest image first. A turn waits about 21 s for them. Images still undescribed get a pending note, and their descriptions finish in the background for the next turn, even if the client disconnects.
+- After a failed description the rest of that batch is not requested, and the failed images wait 60 s before the next try.
 - Description failure produces an unavailable-description note for downstream input. It does not invent image content.
 
 ## How to get to it

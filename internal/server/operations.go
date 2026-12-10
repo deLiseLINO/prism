@@ -254,7 +254,7 @@ func resolveTargetFacts(d config.Document, providerID, model string) listedFacts
 // flag, plus the vision sidecar when active). Unknown models return (_, false)
 // so /v1/models omits capability fields rather than claiming text-only.
 func resolveListedVision(d config.Document, key string) (bool, bool) {
-	sidecar := visionSidecarActive(d)
+	sidecar := d.VisionSidecarActive()
 	if v, ok := d.Routes[key]; ok {
 		return resolveValueVision(d, v, sidecar)
 	}
@@ -323,17 +323,6 @@ func resolveTargetVision(d config.Document, providerID, model string, sidecar bo
 		return true, true
 	}
 	return false, false
-}
-
-func visionSidecarActive(d config.Document) bool {
-	if !d.VisionSidecar.Enabled || d.VisionSidecar.Target == "" {
-		return false
-	}
-	providerID, model, ok := strings.Cut(d.VisionSidecar.Target, "/")
-	if !ok {
-		return false
-	}
-	return !targetDisabled(d, providerID, model) && d.ResolveImageInput(providerID, model)
 }
 
 func keyBlocked(d config.Document, key string) bool {

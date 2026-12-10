@@ -450,6 +450,7 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 	return func() []integrations.Model {
 		out := make([]integrations.Model, 0)
 		snap := m.Get()
+		sidecar := snap.Config.VisionSidecarActive()
 		for id, p := range snap.Config.Providers {
 			if !p.IsEnabled() {
 				continue
@@ -464,7 +465,7 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 					Name:                   id + "/" + model,
 					ContextWindow:          snap.Config.ResolveContextWindow(id, model),
 					MaxOutputTokens:        snap.Config.ResolveMaxOutput(id, model),
-					ImageInput:             snap.Config.ResolveImageInput(id, model),
+					ImageInput:             sidecar || snap.Config.ResolveImageInput(id, model),
 					ReasoningEfforts:       efforts,
 					DefaultReasoningEffort: config.DefaultReasoningEffort(efforts),
 				}

@@ -124,13 +124,7 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, proto protocol) {
 	cfg := s.cfg.Get().Config
 	facts.RequestID = execution.RequestID(newRequestID())
 	if sidecar, ok := s.visionSidecar(cfg.VisionSidecar, req); ok {
-		replaced, err := sidecar.describeImages(r.Context(), req)
-		if err != nil {
-			log.Printf("server: request %s vision sidecar provider=%q model=%q failed: %v", facts.RequestID, sidecar.target.Provider, sidecar.target.Model, err)
-			req = applyImageDescriptions(req, nil)
-		} else {
-			req = replaced
-		}
+		req = sidecar.describeImages(r.Context(), req)
 	}
 	// Chat Completions and Responses clients expect OpenAI's prompt caching;
 	// Messages clients place their own cache_control. Each Messages target
