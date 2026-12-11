@@ -481,7 +481,7 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 
 // integrationImageModels lists the enabled image generation models under the
 // provider/model id the images route accepts, sorted so a rewrite of the
-// client config is stable. Only the omp integration publishes them.
+// client config is stable. The omp and opencode integrations publish them.
 func integrationImageModels(m *config.Manager) func() []integrations.Model {
 	return func() []integrations.Model {
 		out := make([]integrations.Model, 0)
