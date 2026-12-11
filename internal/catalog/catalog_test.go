@@ -466,3 +466,91 @@ func TestParseKeepsOutputOnlyEntryAndDropsTie(t *testing.T) {
 		t.Fatalf("tied = %+v, want unknown output and window 1000", got)
 	}
 }
+
+func TestLookupResolvesAffixedAndPrefixedIDs(t *testing.T) {
+	body := `{
+	  "google": {
+	    "models": {
+	      "neon": {
+	        "id": "google/gemini-4-neon",
+	        "limit": {"context": 1048576, "output": 65536},
+	        "modalities": {"input": ["text", "image"]},
+	        "reasoning_options": ` + effortBody("low", "medium", "high", "xhigh") + `
+	      },
+	      "neon-free-override": {
+	        "id": "custom/exact-free",
+	        "limit": {"context": 32000, "output": 4096},
+	        "modalities": {"input": ["text"]}
+	      },
+	      "exact-base": {
+	        "id": "custom/exact",
+	        "limit": {"context": 128000, "output": 8192},
+	        "modalities": {"input": ["text", "image"]}
+	      }
+	    }
+	  },
+	  "qwen": {
+	    "models": {
+	      "base": {
+	        "id": "qwen3",
+	        "limit": {"context": 65536, "output": 8192}
+	      }
+	    }
+	  }
+	}`
+	rows, err := Parse([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := Empty()
+	if err := x.store(rows); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		id         string
+		wantWindow int
+		wantOutput int
+	}{
+		{id: "google/gemini-4-neon-free", wantWindow: 1048576, wantOutput: 65536},
+		{id: "google/gemini-4-neon:free", wantWindow: 1048576, wantOutput: 65536},
+		{id: "vendor/google/gemini-4-neon-free", wantWindow: 1048576, wantOutput: 65536},
+		{id: "gemini-4-neon-thinking-free", wantWindow: 1048576, wantOutput: 65536},
+		{id: "GOOGLE/Gemini-4-Neon-FREE", wantWindow: 1048576, wantOutput: 65536},
+		{id: "[gw] google/gemini-4-neon-free [fast]", wantWindow: 1048576, wantOutput: 65536},
+		{id: "【gw】 gemini-4-neon:cloud", wantWindow: 1048576, wantOutput: 65536},
+		// Exact catalog entry wins over stripped base entry.
+		{id: "custom/exact-free", wantWindow: 32000, wantOutput: 4096},
+		// Opaque gateway ids prefixed with @ never fuzzy-match.
+		{id: "@gw/gemini-4-neon-free", wantWindow: 0, wantOutput: 0},
+		// Qwen -max is a distinct model tier, not an effort suffix.
+		{id: "qwen3-max", wantWindow: 0, wantOutput: 0},
+		// Unknown suffix must not strip arbitrarily.
+		{id: "google/gemini-4-neon-preview", wantWindow: 0, wantOutput: 0},
+	}
+	for _, tc := range cases {
+		got := x.Lookup(tc.id)
+		if got.ContextWindow != tc.wantWindow || got.MaxOutput != tc.wantOutput {
+			t.Errorf("Lookup(%q) = {window:%d output:%d}, want {window:%d output:%d}",
+				tc.id, got.ContextWindow, got.MaxOutput, tc.wantWindow, tc.wantOutput)
+		}
+	}
+}
+
+func TestLookupPreservesCacheReloadLowerIndex(t *testing.T) {
+	dir := t.TempDir()
+	x, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.Refresh(context.Background(), fixtureClient(fixture)); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Lookup("vendor/GROK-4.7-free"); got.ContextWindow != 500000 {
+		t.Fatalf("reloaded Lookup = %+v, want window 500000", got)
+	}
+}
