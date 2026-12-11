@@ -27,17 +27,18 @@ type Facts struct {
 }
 
 type Index struct {
-	mu   sync.RWMutex
-	dir  string
-	rows map[string]Facts
+	mu    sync.RWMutex
+	dir   string
+	rows  map[string]Facts
+	lower map[string]Facts
 }
 
 func Empty() *Index {
-	return &Index{rows: map[string]Facts{}}
+	return &Index{rows: map[string]Facts{}, lower: map[string]Facts{}}
 }
 
 func Open(dir string) (*Index, error) {
-	x := &Index{dir: dir, rows: map[string]Facts{}}
+	x := &Index{dir: dir, rows: map[string]Facts{}, lower: map[string]Facts{}}
 	if dir == "" {
 		return x, nil
 	}
@@ -53,6 +54,7 @@ func Open(dir string) (*Index, error) {
 		return x, nil
 	}
 	x.rows = rows
+	x.lower = buildLowerIndex(rows)
 	return x, nil
 }
 
@@ -62,9 +64,24 @@ func (x *Index) Lookup(modelID string) Facts {
 	}
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	facts := x.rows[modelID]
-	facts.Efforts = slices.Clone(facts.Efforts)
-	return facts
+	if facts, ok := x.rows[modelID]; ok {
+		facts.Efforts = slices.Clone(facts.Efforts)
+		return facts
+	}
+	if strings.HasPrefix(strings.TrimSpace(modelID), "@") {
+		return Facts{}
+	}
+	for _, candidate := range lookupCandidates(modelID) {
+		if facts, ok := x.rows[candidate]; ok {
+			facts.Efforts = slices.Clone(facts.Efforts)
+			return facts
+		}
+		if facts, ok := x.lower[strings.ToLower(candidate)]; ok {
+			facts.Efforts = slices.Clone(facts.Efforts)
+			return facts
+		}
+	}
+	return Facts{}
 }
 
 func (x *Index) Refresh(ctx context.Context, client *http.Client) error {
@@ -113,6 +130,7 @@ func (x *Index) store(rows map[string]Facts) error {
 	}
 	x.mu.Lock()
 	x.rows = rows
+	x.lower = buildLowerIndex(rows)
 	x.mu.Unlock()
 	return nil
 }
@@ -387,6 +405,210 @@ func matchKeys(id string) []string {
 		}
 	}
 	return []string{id}
+}
+
+// lookupSuffixes are billing, routing, precision, and effort markers appended
+// to model IDs by gateways and resellers that share the base model's limits.
+var lookupSuffixes = []string{
+	"-contributor",
+	"-customtools",
+	"-extra-high",
+	"-optimized",
+	"-original",
+	"-thinking",
+	"-minimal",
+	"-medium",
+	"-search",
+	"-exacto",
+	"-xhigh",
+	"-cloud",
+	"-nitro",
+	"-nvfp4",
+	"-free",
+	"-high",
+	"-none",
+	"-bf16",
+	"-int8",
+	"-int4",
+	"-maas",
+	"-low",
+	"-max",
+	"-fp8",
+	"-fp4",
+	"-tee",
+	"-wm",
+	":customtools",
+	":optimized",
+	":original",
+	":thinking",
+	":minimal",
+	":medium",
+	":search",
+	":exacto",
+	":xhigh",
+	":cloud",
+	":nitro",
+	":nvfp4",
+	":free",
+	":high",
+	":bf16",
+	":int8",
+	":int4",
+	":maas",
+	":low",
+	":fp8",
+	":fp4",
+	":tee",
+}
+
+func buildLowerIndex(rows map[string]Facts) map[string]Facts {
+	out := make(map[string]Facts, len(rows))
+	keys := make([]string, 0, len(rows))
+	for k := range rows {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		low := strings.ToLower(k)
+		if _, exists := out[low]; !exists || k == low {
+			out[low] = rows[k]
+		}
+	}
+	return out
+}
+
+func lookupCandidates(modelID string) []string {
+	seen := map[string]bool{}
+	queue := []string{modelID}
+	out := make([]string, 0, 8)
+	push := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		queue = append(queue, s)
+		out = append(out, s)
+	}
+	for i := 0; i < len(queue); i++ {
+		cur := strings.TrimSpace(queue[i])
+		if cur == "" {
+			continue
+		}
+		if i == 0 {
+			seen[cur] = true
+		}
+		for _, stripped := range stripBracketAffixes(cur) {
+			push(stripped)
+		}
+		if slash := strings.LastIndex(cur, "/"); slash >= 0 && slash < len(cur)-1 {
+			push(cur[slash+1:])
+		}
+		if strings.Contains(cur, ":") {
+			push(strings.ReplaceAll(cur, ":", "-"))
+		}
+		if low := strings.ToLower(cur); low != cur {
+			push(low)
+		}
+		if stripped := stripTrailingMarker(cur); stripped != "" {
+			push(stripped)
+		}
+	}
+	return out
+}
+
+func stripTrailingMarker(id string) string {
+	low := strings.ToLower(id)
+	best := 0
+	for _, suffix := range lookupSuffixes {
+		if len(suffix) <= best || len(suffix) >= len(low) {
+			continue
+		}
+		if !strings.HasSuffix(low, suffix) {
+			continue
+		}
+		if suffix == "-max" && strings.HasPrefix(bareID(low), "qwen") {
+			continue
+		}
+		best = len(suffix)
+	}
+	if best == 0 {
+		return ""
+	}
+	return id[:len(id)-best]
+}
+
+func bareID(id string) string {
+	if slash := strings.LastIndex(id, "/"); slash >= 0 && slash < len(id)-1 {
+		return id[slash+1:]
+	}
+	return id
+}
+
+func stripBracketAffixes(id string) []string {
+	noLead := stripLeadingBrackets(id)
+	noTrail := stripTrailingBrackets(id)
+	noBoth := stripTrailingBrackets(noLead)
+	var out []string
+	for _, cand := range []string{noBoth, noLead, noTrail} {
+		cand = strings.TrimSpace(cand)
+		if cand != "" && cand != id && !slices.Contains(out, cand) {
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+func stripLeadingBrackets(s string) string {
+	for {
+		s = strings.TrimSpace(s)
+		closeTok, openLen := bracketClose(s)
+		if openLen == 0 {
+			return s
+		}
+		end := strings.Index(s[openLen:], closeTok)
+		if end < 0 {
+			return s
+		}
+		s = s[openLen+end+len(closeTok):]
+	}
+}
+
+func stripTrailingBrackets(s string) string {
+	for {
+		s = strings.TrimSpace(s)
+		openTok, closeLen := bracketOpenAtEnd(s)
+		if closeLen == 0 {
+			return s
+		}
+		start := strings.LastIndex(s[:len(s)-closeLen], openTok)
+		if start < 0 {
+			return s
+		}
+		s = s[:start]
+	}
+}
+
+func bracketClose(s string) (string, int) {
+	switch {
+	case strings.HasPrefix(s, "["):
+		return "]", 1
+	case strings.HasPrefix(s, "【"):
+		return "】", len("【")
+	default:
+		return "", 0
+	}
+}
+
+func bracketOpenAtEnd(s string) (string, int) {
+	switch {
+	case strings.HasSuffix(s, "]"):
+		return "[", 1
+	case strings.HasSuffix(s, "】"):
+		return "【", len("】")
+	default:
+		return "", 0
+	}
 }
 
 func decodeCache(b []byte) (map[string]Facts, error) {
