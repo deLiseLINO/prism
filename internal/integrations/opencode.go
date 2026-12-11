@@ -9,8 +9,13 @@ const opencodeProviderNPM = "@ai-sdk/openai-compatible"
 
 const opencodeProviderPackage = "@opencode/ai/providers/openai-compatible"
 
-func renderOpencodeModernLeaf(port int, models []Model, indent int) string {
-	entries := make(map[string]any, len(models))
+// opencodeImagesPackage is the per-model runtime that gives an
+// openai-compatible provider an image API; without it opencode lists the
+// model but refuses to call it.
+const opencodeImagesPackage = "@opencode/ai/providers/openai-compatible/images"
+
+func renderOpencodeModernLeaf(port int, models []Model, images []Model, indent int) string {
+	entries := make(map[string]any, len(models)+len(images))
 	for _, m := range models {
 		input := []string{"text"}
 		if m.ImageInput {
@@ -30,6 +35,9 @@ func renderOpencodeModernLeaf(port int, models []Model, indent int) string {
 			entry["settings"] = map[string]string{"reasoningEffort": effort}
 		}
 		entries[m.ID] = entry
+	}
+	for _, m := range images {
+		entries[m.ID] = map[string]any{"name": m.Name, "type": "image", "package": opencodeImagesPackage}
 	}
 	provider := map[string]any{"name": "Prism", "package": opencodeProviderPackage, "settings": map[string]string{"baseURL": ProviderBaseUrl(port), "apiKey": prismApiKey}, "models": entries}
 	pad := repeatSpaces(indent)
@@ -138,13 +146,15 @@ func RenderOpencodeLeaf(port int, models []Model, leafIndent int) string {
 	return joinStrings(lines)
 }
 
-func opencodeTransform(port int, models []Model) func(current string) ConfigTransform {
+// opencodeTransform writes image generation models only into the modern
+// `providers` block: the v1 `provider` block has no image model type.
+func opencodeTransform(port int, models []Model, images []Model) func(current string) ConfigTransform {
 	return func(current string) ConfigTransform {
 		legacy := UpsertJSONBlockLeaf(current, "provider", "prism", "opencode.json", func(indent int) string { return RenderOpencodeLeaf(port, models, indent) })
 		if legacy.Kind != "written" {
 			return refusedTransform(legacy.Reason)
 		}
-		modern := UpsertJSONBlockLeaf(legacy.Next, "providers", "prism", "opencode.json", func(indent int) string { return renderOpencodeModernLeaf(port, models, indent) })
+		modern := UpsertJSONBlockLeaf(legacy.Next, "providers", "prism", "opencode.json", func(indent int) string { return renderOpencodeModernLeaf(port, models, images, indent) })
 		if modern.Kind != "written" {
 			return refusedTransform(modern.Reason)
 		}
@@ -188,9 +198,12 @@ func opencodeManagedRead(content string) ManagedRead {
 }
 
 type OpencodeOptions struct {
-	Port              int
-	Models            []Model
-	ModelsSource      func() []Model
+	Port         int
+	Models       []Model
+	ModelsSource func() []Model
+	// ImageModelsSource lists the image generation models written beside the
+	// chat models; nil writes none.
+	ImageModelsSource func() []Model
 	ConfigPath        string
 	Env               Env
 	Home              string
@@ -203,6 +216,7 @@ type OpencodeIntegration struct {
 	port       int
 	models     []Model
 	modelsSrc  func() []Model
+	imagesSrc  func() []Model
 	io         FileIO
 	configPath string
 	env        Env
@@ -222,7 +236,7 @@ func (o *OpencodeIntegration) paths() string {
 }
 
 func NewOpencode(options OpencodeOptions) *OpencodeIntegration {
-	return &OpencodeIntegration{id: Opencode, port: options.Port, models: options.Models, modelsSrc: options.ModelsSource, io: withLocalIO(options.IO), configPath: options.ConfigPath, env: options.Env, home: options.Home}
+	return &OpencodeIntegration{id: Opencode, port: options.Port, models: options.Models, modelsSrc: options.ModelsSource, imagesSrc: options.ImageModelsSource, io: withLocalIO(options.IO), configPath: options.ConfigPath, env: options.Env, home: options.Home}
 }
 
 func (o *OpencodeIntegration) ID() ID { return o.id }
@@ -239,7 +253,11 @@ func (o *OpencodeIntegration) applyWith(force bool) ApplyResult {
 	configPath := o.paths()
 	unlock := lockMutation(configPath)
 	defer unlock()
-	transform := opencodeTransform(o.port, models)
+	var images []Model
+	if o.imagesSrc != nil {
+		images = o.imagesSrc()
+	}
+	transform := opencodeTransform(o.port, models, images)
 	if force {
 		if err := inspectJournal(o.io, configPath, nil); err != nil {
 			refusal := recoveryRefusal("opencode apply", err)

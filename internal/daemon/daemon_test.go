@@ -101,7 +101,7 @@ func TestChatModelSourcesExcludeImageGenerationModels(t *testing.T) {
 	}
 }
 
-func TestOnlyOmpIntegrationPublishesImageModels(t *testing.T) {
+func TestOnlyOmpAndOpencodeIntegrationsPublishImageModels(t *testing.T) {
 	home := t.TempDir()
 	chat := func() []integrations.Model { return []integrations.Model{{ID: "gw/chat-a", Name: "gw/chat-a"}} }
 	images := func() []integrations.Model { return []integrations.Model{{ID: "gw/img-model-a", Name: "gw/img-model-a"}} }
@@ -135,9 +135,14 @@ func TestOnlyOmpIntegrationPublishesImageModels(t *testing.T) {
 	if !written[ompModels] {
 		t.Fatalf("omp models.yml lacks the image model; written files: %v", written)
 	}
+	opencodeConfig := filepath.Join(home, ".config", "opencode", "opencode.json")
+	if !written[opencodeConfig] {
+		t.Fatalf("opencode.json lacks the image model; written files: %v", written)
+	}
 	ompDir := filepath.Join(home, ".omp") + string(filepath.Separator)
+	opencodeDir := filepath.Dir(opencodeConfig) + string(filepath.Separator)
 	for path, hasImage := range written {
-		if !strings.HasPrefix(path, ompDir) && hasImage {
+		if !strings.HasPrefix(path, ompDir) && !strings.HasPrefix(path, opencodeDir) && hasImage {
 			t.Fatalf("%s carries an image generation model", path)
 		}
 	}

@@ -157,7 +157,7 @@ func TestOpencodeVerifierSemantics(t *testing.T) {
 	path := tempFile(t, dir, "opencode.json", opencodeUserSeed)
 	probe := JSONBlockProbe(Opencode, "provider", "opencode.json", "baseURL", ProviderBaseUrl(testPort),
 		func(crash bool) WriteOutcome {
-			outcome, err := ApplyConfigTransform(LocalIO{}, path, opencodeTransform(testPort, ompTestModels), crash)
+			outcome, err := ApplyConfigTransform(LocalIO{}, path, opencodeTransform(testPort, ompTestModels, nil), crash)
 			if err != nil {
 				return WriteOutcome{Kind: OutcomeRefused, Reason: failureReason("opencode apply", err)}
 			}
@@ -243,5 +243,56 @@ func TestOutputBudgetUsesKnownModelLimitCappedAtHalfWindow(t *testing.T) {
 	}
 	if got := readText(t, path); !strings.Contains(got, `"output": 128000`) {
 		t.Fatalf("known model limit not exported:\n%s", got)
+	}
+}
+
+func TestOpencodeIntegrationPublishesImageModels(t *testing.T) {
+	dir := tempDir(t)
+	path := tempFile(t, dir, "opencode.json", opencodeUserSeed)
+	chat := []Model{{ID: "gw/chat-a", Name: "gw/chat-a", ContextWindow: 128000}}
+	images := []Model{{ID: "gw/img-model-a", Name: "gw/img-model-a"}}
+	integration := NewOpencode(OpencodeOptions{Port: testPort, ConfigPath: path, ModelsSource: func() []Model { return chat }, ImageModelsSource: func() []Model { return images }})
+	if result := integration.Apply(); !result.OK {
+		t.Fatalf("apply: %+v", result)
+	}
+	content := readText(t, path)
+	var doc struct {
+		Provider  map[string]struct{ Models map[string]map[string]any } `json:"provider"`
+		Providers map[string]struct{ Models map[string]map[string]any } `json:"providers"`
+	}
+	if err := json.Unmarshal([]byte(content), &doc); err != nil {
+		t.Fatalf("written config is not JSON: %v\n%s", err, content)
+	}
+	image := doc.Providers["prism"].Models["gw/img-model-a"]
+	if image["type"] != "image" || image["package"] != opencodeImagesPackage || image["name"] != "gw/img-model-a" || len(image) != 3 {
+		t.Fatalf("image model entry = %v", image)
+	}
+	if chatEntry := doc.Providers["prism"].Models["gw/chat-a"]; chatEntry == nil || chatEntry["type"] != nil || chatEntry["package"] != nil {
+		t.Fatalf("chat model entry = %v", chatEntry)
+	}
+	if _, ok := doc.Provider["prism"].Models["gw/img-model-a"]; ok {
+		t.Fatalf("v1 provider block carries the image model:\n%s", content)
+	}
+	if result := integration.Apply(); !result.OK {
+		t.Fatalf("reapply: %+v", result)
+	}
+	if got := readText(t, path); got != content {
+		t.Fatalf("reapply rewrote the file:\n%s", got)
+	}
+	if status := integration.Status(); !status.Managed || status.Drift {
+		t.Fatalf("status with image models: %+v", status)
+	}
+	images = nil
+	if result := integration.Apply(); !result.OK {
+		t.Fatalf("apply after image model removal: %+v", result)
+	}
+	if got := readText(t, path); strings.Contains(got, "img-model-a") {
+		t.Fatalf("removed image model still written:\n%s", got)
+	}
+	if result := integration.Rollback(); !result.OK {
+		t.Fatalf("rollback: %+v", result)
+	}
+	if got := readText(t, path); got != opencodeUserSeed {
+		t.Fatalf("rollback left image models behind:\n%s", got)
 	}
 }

@@ -123,6 +123,7 @@ var routeMethods = map[string]string{
 	"/v1/responses/compact":     http.MethodPost,
 	"/v1/models":                http.MethodGet,
 	"/v1/images/generations":    http.MethodPost,
+	"/v1/images/edits":          http.MethodPost,
 }
 
 const maxRequestBodyBytes = 64 << 20
@@ -136,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/responses/compact", s.handleCompact)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("POST /v1/images/generations", s.handleImageGenerations)
+	mux.HandleFunc("POST /v1/images/edits", s.handleImageEdits)
 	for path, method := range routeMethods {
 		mux.HandleFunc(path, methodNotAllowed(method))
 	}

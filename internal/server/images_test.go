@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -297,5 +300,112 @@ func TestPlannerRefusesImageModelsForChat(t *testing.T) {
 	}
 	if _, err := imageTargetFor(doc, "gw", "chat-a"); err == nil {
 		t.Fatal("chat model resolved as an image target")
+	}
+}
+
+func postMultipartImageEdit(t *testing.T, h http.Handler, fields map[string]string, files map[string][]byte) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	for name, value := range fields {
+		if err := form.WriteField(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range files {
+		part, err := form.CreateFormFile(name, "image-0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(data)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", &buf)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.RemoteAddr = "127.0.0.1:1234"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+var pngHeader = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+
+func TestImageEditsMapsMultipartOntoGeneration(t *testing.T) {
+	const answer = `{"created":1767225600,"data":[{"b64_json":"iVBORw0KGgo="}]}`
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/v1/images/generations" || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("upstream request %s %s", r.URL.Path, r.Header.Get("Content-Type"))
+		}
+		var body map[string]any
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Errorf("upstream body %s: %v", raw, err)
+		}
+		want := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngHeader)
+		images, _ := body["images"].([]any)
+		if body["model"] != "img-model-a" || body["prompt"] != "make it red" || body["n"] != float64(1) || body["response_format"] != "b64_json" ||
+			len(images) != 1 || images[0].(map[string]any)["image_url"] != want {
+			t.Errorf("upstream body = %v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer upstream.Close()
+	h := newImageServer(t, upstream)
+
+	rec := postMultipartImageEdit(t, h, map[string]string{"model": "gw/img-model-a", "prompt": "make it red", "n": "1", "response_format": "b64_json"}, map[string][]byte{"image[]": pngHeader})
+	if rec.Code != http.StatusOK || rec.Body.String() != answer {
+		t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("upstream calls = %d, want 1", calls.Load())
+	}
+}
+
+func TestImageEditsRejectsBeforeUpstream(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer upstream.Close()
+	h := newImageServer(t, upstream)
+
+	base := map[string]string{"model": "gw/img-model-a", "prompt": "x"}
+	cases := []struct {
+		name  string
+		files map[string][]byte
+		extra map[string]string
+		param string
+	}{
+		{"no image", nil, nil, "image"},
+		{"mask", map[string][]byte{"image": pngHeader, "mask": pngHeader}, nil, "mask"},
+		{"not an image", map[string][]byte{"image": []byte("plain text")}, nil, "image"},
+		{"bad n", map[string][]byte{"image": pngHeader}, map[string]string{"n": "two"}, "n"},
+		{"several images", map[string][]byte{"image": pngHeader}, map[string]string{"n": "2"}, "n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := map[string]string{}
+			for k, v := range base {
+				fields[k] = v
+			}
+			for k, v := range tc.extra {
+				fields[k] = v
+			}
+			rec := postMultipartImageEdit(t, h, fields, tc.files)
+			var env chatErrorEnvelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || rec.Code != http.StatusBadRequest || env.Error.Param != tc.param {
+				t.Fatalf("status = %d body %s, want 400 on %q", rec.Code, rec.Body.String(), tc.param)
+			}
+		})
+	}
+	rec := postJSON(t, h, "/v1/images/edits", `{"model":"gw/img-model-a","prompt":"x"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("json edit without images: status = %d body %s", rec.Code, rec.Body.String())
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("upstream calls = %d, want none", calls.Load())
 	}
 }
