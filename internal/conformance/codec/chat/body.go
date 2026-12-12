@@ -315,7 +315,7 @@ func toolsFrom(tools []canon.Tool) ([]tool, error) {
 		if len(fn.Parameters) > 0 {
 			tf.Parameters = fn.Parameters
 		}
-		if fn.Strict {
+		if fn.Strict != nil && *fn.Strict {
 			strict := true
 			tf.Strict = &strict
 		}

@@ -343,7 +343,7 @@ func TestToolSchemaValidation(t *testing.T) {
 		t.Fatalf("tools: %d", len(req.Tools))
 	}
 	fn, ok := req.Tools[0].(canon.FunctionTool)
-	if !ok || !fn.Strict || fn.Name != "f" {
+	if !ok || fn.Strict == nil || !*fn.Strict || fn.Name != "f" {
 		t.Fatalf("tool[0]: %#v", req.Tools[0])
 	}
 	var schema map[string]any

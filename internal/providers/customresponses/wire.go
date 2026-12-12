@@ -369,8 +369,8 @@ func toolsFrom(tools []canon.Tool) ([]tool, error) {
 			if len(tt.Parameters) > 0 {
 				tf.Parameters = tt.Parameters
 			}
-			if tt.Strict {
-				strict := true
+			if tt.Strict != nil {
+				strict := *tt.Strict
 				tf.Strict = &strict
 			}
 			out = append(out, tf)

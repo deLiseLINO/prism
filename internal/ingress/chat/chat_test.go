@@ -228,7 +228,7 @@ func TestSamplingAndToolsMapping(t *testing.T) {
 	if !ok {
 		t.Fatalf("Tools[0] = %T, want canon.FunctionTool", req.Tools[0])
 	}
-	if ft.Name != "search" || ft.Description != "find things" || !ft.Strict || string(ft.Parameters) != `{"type":"object"}` {
+	if ft.Name != "search" || ft.Description != "find things" || ft.Strict == nil || !*ft.Strict || string(ft.Parameters) != `{"type":"object"}` {
 		t.Errorf("FunctionTool = %+v", ft)
 	}
 	named, ok := req.ToolChoice.(canon.ToolNamed)
@@ -237,6 +237,19 @@ func TestSamplingAndToolsMapping(t *testing.T) {
 	}
 	if named.Name != "search" {
 		t.Errorf("ToolNamed.Name = %q, want search", named.Name)
+	}
+}
+
+func TestOmittedToolStrictDefaultsFalse(t *testing.T) {
+	body := `{
+		"model":"p/m",
+		"messages":[{"role":"user","content":"hi"}],
+		"tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object"}}}]
+	}`
+	req := mustParse(t, body)
+	ft := req.Tools[0].(canon.FunctionTool)
+	if ft.Strict == nil || *ft.Strict {
+		t.Fatalf("Strict = %v, want explicit false", ft.Strict)
 	}
 }
 

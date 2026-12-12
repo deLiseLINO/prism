@@ -430,7 +430,7 @@ func toolsFrom(tools []canon.Tool) ([]tool, error) {
 			if len(tt.Parameters) > 0 {
 				def.Parameters = tt.Parameters
 			}
-			if tt.Strict {
+			if tt.Strict != nil && *tt.Strict {
 				strict := true
 				def.Strict = &strict
 			}

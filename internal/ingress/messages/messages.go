@@ -598,10 +598,12 @@ func decodeTools(raw []json.RawMessage) ([]canon.Tool, error) {
 		if t.Name == "" || len(t.InputSchema) == 0 {
 			continue
 		}
+		strict := false
 		tools = append(tools, canon.FunctionTool{
 			Name:        canon.ToolName(t.Name),
 			Description: t.Description,
 			Parameters:  t.InputSchema,
+			Strict:      &strict,
 			Cache:       cache,
 		})
 	}

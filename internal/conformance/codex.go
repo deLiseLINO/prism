@@ -215,7 +215,7 @@ func responsesBodyToRequest(bytes []byte) (canon.Request, []string, error) {
 					}
 				}
 				if strict, ok := tm["strict"].(bool); ok {
-					fn.Strict = strict
+					fn.Strict = &strict
 				}
 				req.Tools = append(req.Tools, fn)
 			}

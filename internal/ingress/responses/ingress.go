@@ -440,7 +440,7 @@ func functionToolFrom(tm map[string]any, name, desc, path string) (canon.Functio
 		fn.Parameters = raw
 	}
 	if strict, ok := tm["strict"].(bool); ok {
-		fn.Strict = strict
+		fn.Strict = &strict
 	}
 	return fn, nil
 }

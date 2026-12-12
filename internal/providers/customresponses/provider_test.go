@@ -35,6 +35,7 @@ func testTarget(baseURL string) provider.Target {
 func testRequest(stream bool) canon.Request {
 	params := jsonRaw(`{"type":"object"}`)
 	temp := 0.2
+	strictTrue := true
 	return canon.Request{
 		Model:           "gpt-5.2",
 		Stream:          stream,
@@ -43,7 +44,7 @@ func testRequest(stream bool) canon.Request {
 		MaxOutputTokens: 128,
 		Reasoning:       canon.ReasoningConfig{Effort: canon.EffortHigh},
 		Sampling:        canon.Sampling{Temperature: &temp},
-		Tools:           []canon.Tool{canon.FunctionTool{Name: "get_weather", Description: "weather", Parameters: params, Strict: true}},
+		Tools:           []canon.Tool{canon.FunctionTool{Name: "get_weather", Description: "weather", Parameters: params, Strict: &strictTrue}},
 		ToolChoice:      canon.ToolAuto{},
 	}
 }
@@ -532,6 +533,35 @@ func TestHostedToolDeclarationsNotRejected(t *testing.T) {
 	want := `{"model":"gpt-5.2","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"stream":true,"tools":[{"type":"function","name":"f"},{"type":"custom","name":"c","format":{"type":"grammar","syntax":"lark","definition":"start: WORD"}}],"tool_choice":{"name":"f","type":"function"}}`
 	if string(up.Body) != want {
 		t.Fatalf("body =\n%s\nwant\n%s", up.Body, want)
+	}
+}
+
+func TestBuildUpstreamEmitsExplicitStrictFalse(t *testing.T) {
+	r := New(staticKey, Options{})
+	strictFalse := false
+	req := canon.Request{
+		Model:  "gpt-5.2",
+		Stream: false,
+		Input:  []canon.Item{canon.Message{Role: canon.RoleUser, Content: []canon.Content{canon.TextContent{Text: "hi"}}}},
+		Tools: []canon.Tool{
+			canon.FunctionTool{Name: "read", Parameters: jsonRaw(`{"type":"object"}`), Strict: &strictFalse},
+		},
+	}
+	up, err := r.buildUpstream(testTarget("https://example.com/v1"), "sk", req, execution.Facts{})
+	if err != nil {
+		t.Fatalf("buildUpstream: %v", err)
+	}
+	var got struct {
+		Tools []struct {
+			Name   string `json:"name"`
+			Strict *bool  `json:"strict"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(up.Body, &got); err != nil {
+		t.Fatalf("parse body: %v", err)
+	}
+	if len(got.Tools) != 1 || got.Tools[0].Strict == nil || *got.Tools[0].Strict {
+		t.Fatalf("tools = %+v, want strict=false", got.Tools)
 	}
 }
 func TestExtraHeadersApplied(t *testing.T) {

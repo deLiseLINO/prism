@@ -21,10 +21,12 @@ const namespaceBody = `{"model":"gpt-5.3","input":"hi","tools":[
 
 func TestNamespaceToolsFlatten(t *testing.T) {
 	req, _, _ := mustParse(t, namespaceBody, nil)
+	strictTrue := true
+	strictFalse := false
 	want := []canon.Tool{
-		canon.FunctionTool{Name: "shell", Description: "run", Parameters: []byte(`{"properties":{"cmd":{"type":"string"}},"required":["cmd"],"type":"object"}`), Strict: true},
+		canon.FunctionTool{Name: "shell", Description: "run", Parameters: []byte(`{"properties":{"cmd":{"type":"string"}},"required":["cmd"],"type":"object"}`), Strict: &strictTrue},
 		canon.CustomToolDef{Name: "apply_patch", Description: "patch", Format: canon.FormatText},
-		canon.FunctionTool{Name: "mcp__x__child", Description: "c", Parameters: []byte(`{"properties":{"a":{"type":"integer"}},"type":"object"}`)},
+		canon.FunctionTool{Name: "mcp__x__child", Description: "c", Parameters: []byte(`{"properties":{"a":{"type":"integer"}},"type":"object"}`), Strict: &strictFalse},
 		canon.CustomToolDef{Name: "mcp__x__free", Description: "f", Format: canon.FormatText},
 	}
 	if !reflect.DeepEqual(req.Tools, want) {
