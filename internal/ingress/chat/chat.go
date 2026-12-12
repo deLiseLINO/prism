@@ -514,11 +514,16 @@ func toolsFrom(tools []tool) ([]canon.Tool, error) {
 		if t.Function.Name == "" {
 			return nil, missing(fmt.Sprintf("tools[%d].function.name", i))
 		}
+		strict := t.Function.Strict
+		if strict == nil {
+			v := false
+			strict = &v
+		}
 		out = append(out, canon.FunctionTool{
 			Name:        canon.ToolName(t.Function.Name),
 			Description: t.Function.Description,
 			Parameters:  t.Function.Parameters,
-			Strict:      t.Function.Strict != nil && *t.Function.Strict,
+			Strict:      strict,
 		})
 	}
 	return out, nil

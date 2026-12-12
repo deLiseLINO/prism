@@ -47,6 +47,7 @@ func testTarget(baseURL string) provider.Target {
 func testRequest(stream bool) canon.Request {
 	params := json.RawMessage(`{"type":"object"}`)
 	temp := 0.2
+	strictTrue := true
 	return canon.Request{
 		Model:           "gpt-5.2",
 		Stream:          stream,
@@ -55,7 +56,7 @@ func testRequest(stream bool) canon.Request {
 		MaxOutputTokens: 128,
 		Reasoning:       canon.ReasoningConfig{Effort: canon.EffortHigh},
 		Sampling:        canon.Sampling{Temperature: &temp},
-		Tools:           []canon.Tool{canon.FunctionTool{Name: "get_weather", Description: "weather", Parameters: params, Strict: true}},
+		Tools:           []canon.Tool{canon.FunctionTool{Name: "get_weather", Description: "weather", Parameters: params, Strict: &strictTrue}},
 		ToolChoice:      canon.ToolAuto{},
 	}
 }

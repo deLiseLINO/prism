@@ -113,7 +113,7 @@ func vectorTools(raw []any) ([]canon.Tool, error) {
 			fn := canon.FunctionTool{Name: canon.ToolName(name)}
 			fn.Description, _ = m["description"].(string)
 			if strict, ok := m["strict"].(bool); ok {
-				fn.Strict = strict
+				fn.Strict = &strict
 			}
 			if params, ok := m["parameters"]; ok {
 				raw, err := json.Marshal(params)

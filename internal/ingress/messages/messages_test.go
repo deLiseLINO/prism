@@ -217,7 +217,7 @@ func TestToolsAndToolChoice(t *testing.T) {
 		t.Fatalf("tools = %#v", req.Tools)
 	}
 	tool, ok := req.Tools[0].(canon.FunctionTool)
-	if !ok || tool.Name != "get_weather" || tool.Description != "weather lookup" || len(tool.Parameters) == 0 {
+	if !ok || tool.Name != "get_weather" || tool.Description != "weather lookup" || len(tool.Parameters) == 0 || tool.Strict == nil || *tool.Strict {
 		t.Fatalf("tools[0] = %#v", req.Tools[0])
 	}
 	named, ok := req.ToolChoice.(canon.ToolNamed)

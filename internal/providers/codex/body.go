@@ -429,8 +429,8 @@ func toolsFrom(tools []canon.Tool) ([]wireTool, error) {
 			if len(tt.Parameters) > 0 {
 				w.Parameters = json.RawMessage(tt.Parameters)
 			}
-			if tt.Strict {
-				strict := true
+			if tt.Strict != nil {
+				strict := *tt.Strict
 				w.Strict = &strict
 			}
 			out = append(out, w)

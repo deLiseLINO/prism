@@ -225,7 +225,7 @@ type FunctionTool struct {
 	Name        ToolName
 	Description string
 	Parameters  []byte
-	Strict      bool
+	Strict      *bool
 	Cache       CacheHint
 }
 

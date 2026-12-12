@@ -43,7 +43,7 @@ func TestRequestBodyMatchesGolden(t *testing.T) {
 				Name:        "lookup",
 				Description: "finds",
 				Parameters:  json.RawMessage(`{"type":"object"}`),
-				Strict:      true,
+				Strict:      ptrBool(true),
 			},
 		},
 		ToolChoice: canon.ToolAuto{},
