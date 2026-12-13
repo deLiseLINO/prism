@@ -32,6 +32,26 @@ type Model struct {
 	ReasoningEfforts       []string
 	DefaultReasoningEffort string
 	API                    string
+	// Cost is the list price in USD per million tokens; nil leaves the
+	// client's own pricing in charge.
+	Cost *ModelCost
+}
+
+type ModelCost struct {
+	Input      float64
+	Output     float64
+	CacheRead  float64
+	CacheWrite float64
+	// LongContext replaces the rates once input passes InputThreshold tokens.
+	LongContext *ModelLongContext
+}
+
+type ModelLongContext struct {
+	InputThreshold int
+	Input          float64
+	Output         float64
+	CacheRead      float64
+	CacheWrite     float64
 }
 
 // DefaultPrismModels mirrors the daemon's default combo targets

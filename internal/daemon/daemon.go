@@ -468,6 +468,7 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 					ImageInput:             sidecar || snap.Config.ResolveImageInput(id, model),
 					ReasoningEfforts:       efforts,
 					DefaultReasoningEffort: config.DefaultReasoningEffort(efforts),
+					Cost:                   integrationCost(snap.Config.ResolveCost(model)),
 				}
 				if snap.Config.ResolveWire(id, model) == config.WireAnthropicMessages {
 					entry.API = "anthropic-messages"
@@ -477,6 +478,23 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 		}
 		return out
 	}
+}
+
+func integrationCost(c *modelcat.Cost) *integrations.ModelCost {
+	if c == nil {
+		return nil
+	}
+	out := &integrations.ModelCost{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite}
+	if lc := c.LongContext; lc != nil {
+		out.LongContext = &integrations.ModelLongContext{
+			InputThreshold: lc.InputThreshold,
+			Input:          lc.Input,
+			Output:         lc.Output,
+			CacheRead:      lc.CacheRead,
+			CacheWrite:     lc.CacheWrite,
+		}
+	}
+	return out
 }
 
 // integrationImageModels lists the enabled image generation models under the
@@ -931,7 +949,9 @@ func run(opts options) error {
 	changes := cfg.Subscribe()
 	env.reconcileOnce(ctx)
 	go env.loop(ctx, changes)
-	go watchIntegrations(ctx, cfg.Subscribe(), intg)
+	// A catalog refresh changes the limits and prices baked into client
+	// configs without touching the daemon config, so it replays the pass too.
+	go watchIntegrations(ctx, mergeSignals(ctx, cfg.Subscribe(), modelCatalog.Subscribe()), intg)
 	go pusher.Run(ctx, cfg.Subscribe(), credentialsChanged)
 	go accounts.renewAhead(ctx, 2*pushInterval+renewAheadMargin)
 	go refreshModelCatalog(ctx, modelCatalog, client)
