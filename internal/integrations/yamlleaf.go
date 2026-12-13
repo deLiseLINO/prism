@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -190,6 +191,27 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 					fields+"maxTokens: "+fmt.Sprintf("%d", maxTokensFor(model)),
 				)
 			}
+			if c := model.Cost; c != nil {
+				// omp's model schema requires all four rates once cost is set.
+				lines = append(lines,
+					fields+"cost:",
+					fields+pad+"input: "+formatRate(c.Input),
+					fields+pad+"output: "+formatRate(c.Output),
+					fields+pad+"cacheRead: "+formatRate(c.CacheRead),
+					fields+pad+"cacheWrite: "+formatRate(c.CacheWrite),
+				)
+				if lc := c.LongContext; lc != nil {
+					tier := fields + pad + pad
+					lines = append(lines,
+						fields+pad+"longContext:",
+						tier+"inputThreshold: "+strconv.Itoa(lc.InputThreshold),
+						tier+"input: "+formatRate(lc.Input),
+						tier+"output: "+formatRate(lc.Output),
+						tier+"cacheRead: "+formatRate(lc.CacheRead),
+						tier+"cacheWrite: "+formatRate(lc.CacheWrite),
+					)
+				}
+			}
 			efforts := effortsFor(model, ompThinkingEfforts)
 			if rung := defaultEffort(efforts, model.DefaultReasoningEffort); rung != "" {
 				// omp's schema wants effort steering as a thinking block; the
@@ -220,6 +242,10 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func formatRate(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 func scanProviderLeaf(text string, providerID string, fileLabel string, normalizeEmptyFlow bool) (patchContext, string) {

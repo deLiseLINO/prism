@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +26,45 @@ type Facts struct {
 	MaxOutput     int      `json:"maxOutput,omitempty"`
 	Image         *bool    `json:"image,omitempty"`
 	Efforts       []string `json:"efforts,omitempty"`
+	// Cost is the list price; nil when the catalog does not agree on one.
+	Cost *Cost `json:"cost,omitempty"`
+}
+
+// Cost is a model's list price in USD per million tokens, the unit both
+// models.dev and omp's models.yml use.
+type Cost struct {
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead,omitempty"`
+	CacheWrite float64 `json:"cacheWrite,omitempty"`
+	// LongContext is the price once a request's input exceeds InputThreshold
+	// tokens; nil when the model has no context tier.
+	LongContext *LongContext `json:"longContext,omitempty"`
+}
+
+type LongContext struct {
+	InputThreshold int     `json:"inputThreshold"`
+	Input          float64 `json:"input"`
+	Output         float64 `json:"output"`
+	CacheRead      float64 `json:"cacheRead,omitempty"`
+	CacheWrite     float64 `json:"cacheWrite,omitempty"`
+}
+
+func (f Facts) empty() bool {
+	return f.ContextWindow == 0 && f.MaxOutput == 0 && f.Image == nil && len(f.Efforts) == 0 && f.Cost == nil
+}
+
+func (f Facts) clone() Facts {
+	f.Efforts = slices.Clone(f.Efforts)
+	if f.Cost != nil {
+		c := *f.Cost
+		if c.LongContext != nil {
+			lc := *c.LongContext
+			c.LongContext = &lc
+		}
+		f.Cost = &c
+	}
+	return f
 }
 
 type Index struct {
@@ -31,6 +72,7 @@ type Index struct {
 	dir   string
 	rows  map[string]Facts
 	lower map[string]Facts
+	subs  []chan struct{}
 }
 
 func Empty() *Index {
@@ -65,23 +107,42 @@ func (x *Index) Lookup(modelID string) Facts {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	if facts, ok := x.rows[modelID]; ok {
-		facts.Efforts = slices.Clone(facts.Efforts)
-		return facts
+		return facts.clone()
 	}
 	if strings.HasPrefix(strings.TrimSpace(modelID), "@") {
 		return Facts{}
 	}
-	for _, candidate := range lookupCandidates(modelID) {
-		if facts, ok := x.rows[candidate]; ok {
-			facts.Efforts = slices.Clone(facts.Efforts)
-			return facts
+	for _, candidate := range lookupSteps(modelID) {
+		facts, ok := x.rows[candidate.id]
+		if !ok {
+			facts, ok = x.lower[strings.ToLower(candidate.id)]
 		}
-		if facts, ok := x.lower[strings.ToLower(candidate)]; ok {
-			facts.Efforts = slices.Clone(facts.Efforts)
-			return facts
+		if !ok {
+			continue
 		}
+		facts = facts.clone()
+		if candidate.marked {
+			// Billing and routing markers (-free, :nitro, -thinking) share the
+			// base model's limits, not its price.
+			facts.Cost = nil
+		}
+		return facts
 	}
 	return Facts{}
+}
+
+// Subscribe returns a channel signalled after a refresh changes the loaded
+// facts, so consumers that baked facts into client configs can rewrite them.
+// Signals coalesce; a refresh that lands the same facts sends none.
+func (x *Index) Subscribe() <-chan struct{} {
+	ch := make(chan struct{}, 1)
+	if x == nil {
+		return ch
+	}
+	x.mu.Lock()
+	x.subs = append(x.subs, ch)
+	x.mu.Unlock()
+	return ch
 }
 
 func (x *Index) Refresh(ctx context.Context, client *http.Client) error {
@@ -129,9 +190,19 @@ func (x *Index) store(rows map[string]Facts) error {
 		}
 	}
 	x.mu.Lock()
+	changed := !reflect.DeepEqual(x.rows, rows)
 	x.rows = rows
 	x.lower = buildLowerIndex(rows)
+	subs := x.subs
 	x.mu.Unlock()
+	if changed {
+		for _, ch := range subs {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	}
 	return nil
 }
 
@@ -160,10 +231,33 @@ func (f fieldVote[T]) decided() (T, bool) {
 }
 
 type providerSlot struct {
-	window  fieldVote[int]
-	output  fieldVote[int]
-	image   fieldVote[bool]
-	efforts fieldVote[string]
+	window      fieldVote[int]
+	output      fieldVote[int]
+	image       fieldVote[bool]
+	efforts     fieldVote[string]
+	price       fieldVote[pricePair]
+	cacheRead   fieldVote[float64]
+	cacheWrite  fieldVote[float64]
+	longContext fieldVote[LongContext]
+}
+
+// pricePair is voted as one value so input and output always come from the
+// same listing; cache rates and the context tier are voted under the pair
+// they were listed with, so a listing that omits them never splits the pair.
+type pricePair struct {
+	input  float64
+	output float64
+}
+
+type priceBallot struct {
+	pair    pricePair
+	pairOK  bool
+	read    float64
+	readOK  bool
+	write   float64
+	writeOK bool
+	tier    LongContext
+	tierOK  bool
 }
 
 type vote struct {
@@ -171,6 +265,38 @@ type vote struct {
 	outputs map[int]int
 	images  map[bool]int
 	efforts map[string]int
+	prices  map[pricePair]int
+	reads   map[pricePair]map[float64]int
+	writes  map[pricePair]map[float64]int
+	tiers   map[pricePair]map[LongContext]int
+}
+
+func tallyUnder[K comparable](counts *map[pricePair]map[K]int, pair pricePair, key K) {
+	if *counts == nil {
+		*counts = map[pricePair]map[K]int{}
+	}
+	inner := (*counts)[pair]
+	if inner == nil {
+		inner = map[K]int{}
+		(*counts)[pair] = inner
+	}
+	inner[key]++
+}
+
+func (v *vote) addPrice(p priceBallot) {
+	if !p.pairOK {
+		return
+	}
+	tally(&v.prices, p.pair)
+	if p.readOK {
+		tallyUnder(&v.reads, p.pair, p.read)
+	}
+	if p.writeOK {
+		tallyUnder(&v.writes, p.pair, p.write)
+	}
+	if p.tierOK {
+		tallyUnder(&v.tiers, p.pair, p.tier)
+	}
 }
 
 func tally[K comparable](counts *map[K]int, key K) {
@@ -227,6 +353,19 @@ func (v vote) facts() Facts {
 	if key, ok := majority(v.efforts); ok {
 		out.Efforts = strings.Split(key, ",")
 	}
+	if pair, ok := majority(v.prices); ok {
+		cost := &Cost{Input: pair.input, Output: pair.output}
+		if n, ok := majority(v.reads[pair]); ok {
+			cost.CacheRead = n
+		}
+		if n, ok := majority(v.writes[pair]); ok {
+			cost.CacheWrite = n
+		}
+		if tier, ok := majority(v.tiers[pair]); ok {
+			cost.LongContext = &tier
+		}
+		out.Cost = cost
+	}
 	return out
 }
 
@@ -264,6 +403,10 @@ func Parse(body []byte) (map[string]Facts, error) {
 					slot.image.add(*row.facts.Image, true)
 				}
 				slot.efforts.add(strings.Join(row.facts.Efforts, ","), len(row.facts.Efforts) > 0)
+				slot.price.add(row.price.pair, row.price.pairOK)
+				slot.cacheRead.add(row.price.read, row.price.pairOK && row.price.readOK)
+				slot.cacheWrite.add(row.price.write, row.price.pairOK && row.price.writeOK)
+				slot.longContext.add(row.price.tier, row.price.pairOK && row.price.tierOK)
 			}
 		}
 		for match, slot := range local {
@@ -280,7 +423,14 @@ func Parse(body []byte) (map[string]Facts, error) {
 			if key, ok := slot.efforts.decided(); ok {
 				ballot.Efforts = strings.Split(key, ",")
 			}
-			if ballot.ContextWindow == 0 && ballot.MaxOutput == 0 && ballot.Image == nil && len(ballot.Efforts) == 0 {
+			var price priceBallot
+			price.pair, price.pairOK = slot.price.decided()
+			if price.pairOK {
+				price.read, price.readOK = slot.cacheRead.decided()
+				price.write, price.writeOK = slot.cacheWrite.decided()
+				price.tier, price.tierOK = slot.longContext.decided()
+			}
+			if ballot.empty() && !price.pairOK {
 				continue
 			}
 			v := acc[match]
@@ -289,12 +439,13 @@ func Parse(body []byte) (map[string]Facts, error) {
 				acc[match] = v
 			}
 			v.add(ballot)
+			v.addPrice(price)
 		}
 	}
 	out := make(map[string]Facts, len(acc))
 	for id, v := range acc {
 		facts := v.facts()
-		if facts.ContextWindow == 0 && facts.MaxOutput == 0 && facts.Image == nil && len(facts.Efforts) == 0 {
+		if facts.empty() {
 			continue
 		}
 		out[id] = facts
@@ -305,6 +456,7 @@ func Parse(body []byte) (map[string]Facts, error) {
 type parsedModel struct {
 	id    string
 	facts Facts
+	price priceBallot
 }
 
 func parseModel(key string, raw json.RawMessage) (parsedModel, bool) {
@@ -318,6 +470,7 @@ func parseModel(key string, raw json.RawMessage) (parsedModel, bool) {
 			Input json.RawMessage `json:"input"`
 		} `json:"modalities"`
 		ReasoningOptions json.RawMessage `json:"reasoning_options"`
+		Cost             json.RawMessage `json:"cost"`
 	}
 	if err := json.Unmarshal(raw, &row); err != nil {
 		return parsedModel{}, false
@@ -334,7 +487,7 @@ func parseModel(key string, raw json.RawMessage) (parsedModel, bool) {
 		MaxOutput:     windowVote(row.Limit.Output),
 		Image:         imageVote(row.Modalities.Input),
 		Efforts:       effortVote(row.ReasoningOptions),
-	}}, true
+	}, price: priceVote(row.Cost)}, true
 }
 
 var effortRungs = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
@@ -477,21 +630,31 @@ func buildLowerIndex(rows map[string]Facts) map[string]Facts {
 	return out
 }
 
-func lookupCandidates(modelID string) []string {
+// lookupStep is one fallback spelling of a model ID; marked means a billing,
+// routing, or effort marker was stripped on the way, so only the base model's
+// limits carry over.
+type lookupStep struct {
+	id     string
+	marked bool
+}
+
+func lookupSteps(modelID string) []lookupStep {
 	seen := map[string]bool{}
-	queue := []string{modelID}
-	out := make([]string, 0, 8)
-	push := func(s string) {
+	queue := []lookupStep{{id: modelID}}
+	out := make([]lookupStep, 0, 8)
+	push := func(s string, marked bool) {
 		s = strings.TrimSpace(s)
 		if s == "" || seen[s] {
 			return
 		}
 		seen[s] = true
-		queue = append(queue, s)
-		out = append(out, s)
+		step := lookupStep{id: s, marked: marked}
+		queue = append(queue, step)
+		out = append(out, step)
 	}
 	for i := 0; i < len(queue); i++ {
-		cur := strings.TrimSpace(queue[i])
+		cur := strings.TrimSpace(queue[i].id)
+		marked := queue[i].marked
 		if cur == "" {
 			continue
 		}
@@ -499,19 +662,19 @@ func lookupCandidates(modelID string) []string {
 			seen[cur] = true
 		}
 		for _, stripped := range stripBracketAffixes(cur) {
-			push(stripped)
+			push(stripped, marked)
 		}
 		if slash := strings.LastIndex(cur, "/"); slash >= 0 && slash < len(cur)-1 {
-			push(cur[slash+1:])
+			push(cur[slash+1:], marked)
 		}
 		if strings.Contains(cur, ":") {
-			push(strings.ReplaceAll(cur, ":", "-"))
+			push(strings.ReplaceAll(cur, ":", "-"), marked)
 		}
 		if low := strings.ToLower(cur); low != cur {
-			push(low)
+			push(low, marked)
 		}
 		if stripped := stripTrailingMarker(cur); stripped != "" {
-			push(stripped)
+			push(stripped, true)
 		}
 	}
 	return out
@@ -645,4 +808,95 @@ func writeCache(path string, rows map[string]Facts) error {
 		return err
 	}
 	return os.Rename(name, path)
+}
+
+// priceVote reads a models.dev cost object. Input and output must both be
+// numbers; an all-zero pair is a free tier or an unpriced listing, not the
+// model's price, so it abstains. Malformed cost never drops the row's limits.
+func priceVote(raw json.RawMessage) priceBallot {
+	if len(raw) == 0 || string(raw) == "null" {
+		return priceBallot{}
+	}
+	var cost struct {
+		Input      json.RawMessage   `json:"input"`
+		Output     json.RawMessage   `json:"output"`
+		CacheRead  json.RawMessage   `json:"cache_read"`
+		CacheWrite json.RawMessage   `json:"cache_write"`
+		Tiers      []json.RawMessage `json:"tiers"`
+	}
+	if err := json.Unmarshal(raw, &cost); err != nil {
+		return priceBallot{}
+	}
+	in, inOK := rateVote(cost.Input)
+	out, outOK := rateVote(cost.Output)
+	if !inOK || !outOK || (in == 0 && out == 0) {
+		return priceBallot{}
+	}
+	p := priceBallot{pair: pricePair{input: in, output: out}, pairOK: true}
+	p.read, p.readOK = rateVote(cost.CacheRead)
+	p.write, p.writeOK = rateVote(cost.CacheWrite)
+	p.tier, p.tierOK = contextTier(cost.Tiers, p)
+	return p
+}
+
+// contextTier picks the lowest context tier, the only one omp can bill:
+// models.yml carries a single longContext threshold. A tier that omits a cache
+// rate scales the base one by the tier's input markup. context_over_200k is
+// not read: models.dev mirrors the first tier there whatever its size.
+func contextTier(tiers []json.RawMessage, base priceBallot) (LongContext, bool) {
+	var best LongContext
+	for _, raw := range tiers {
+		var row struct {
+			Tier struct {
+				Type string `json:"type"`
+				Size int    `json:"size"`
+			} `json:"tier"`
+			Input      json.RawMessage `json:"input"`
+			Output     json.RawMessage `json:"output"`
+			CacheRead  json.RawMessage `json:"cache_read"`
+			CacheWrite json.RawMessage `json:"cache_write"`
+		}
+		if json.Unmarshal(raw, &row) != nil || row.Tier.Type != "context" || row.Tier.Size <= 0 {
+			continue
+		}
+		if best.InputThreshold != 0 && best.InputThreshold <= row.Tier.Size {
+			continue
+		}
+		in, inOK := rateVote(row.Input)
+		out, outOK := rateVote(row.Output)
+		if !inOK || !outOK {
+			continue
+		}
+		tier := LongContext{InputThreshold: row.Tier.Size, Input: in, Output: out}
+		// Multiply before dividing so a 2x tier lands on exact decimals.
+		scale := func(rate float64) float64 {
+			if base.pair.input == 0 {
+				return 0
+			}
+			return math.Round(rate*in/base.pair.input*1e9) / 1e9
+		}
+		if n, ok := rateVote(row.CacheRead); ok {
+			tier.CacheRead = n
+		} else if base.readOK {
+			tier.CacheRead = scale(base.read)
+		}
+		if n, ok := rateVote(row.CacheWrite); ok {
+			tier.CacheWrite = n
+		} else if base.writeOK {
+			tier.CacheWrite = scale(base.write)
+		}
+		best = tier
+	}
+	return best, best.InputThreshold != 0
+}
+
+func rateVote(raw json.RawMessage) (float64, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0, false
+	}
+	var n float64
+	if err := json.Unmarshal(raw, &n); err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
 }
