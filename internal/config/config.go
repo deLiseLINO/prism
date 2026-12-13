@@ -280,6 +280,10 @@ func (d Document) catalogFacts(model string) catalog.Facts {
 	return d.catalog.Lookup(model)
 }
 
+func (d Document) ResolveCost(model string) *catalog.Cost {
+	return d.catalogFacts(model).Cost
+}
+
 func (d Document) ResolveContextWindow(providerID, model string) int {
 	n, _ := d.contextFallback(providerID, model, true)
 	return n

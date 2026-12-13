@@ -467,6 +467,41 @@ func TestParseKeepsOutputOnlyEntryAndDropsTie(t *testing.T) {
 	}
 }
 
+func TestCatalogCostVotesKeepRatesTogether(t *testing.T) {
+	rows, err := Parse([]byte(`{
+		"a":{"models":{
+			"m":{"cost":{"input":2,"output":7,"cache_read":0.3}},
+			"free":{"cost":{"input":0,"output":0}},
+			"tied":{"cost":{"input":2,"output":4}},
+			"partial":{"cost":{"input":3}},
+			"broken":{"cost":{"input":"bad","output":5},"limit":{"context":8192}},
+			"negative":{"cost":{"input":1,"output":2,"cache_write":-1}}
+		}},
+		"b":{"models":{
+			"vendor/m":{"cost":{"input":2,"output":7,"cache_read":0.3}},
+			"tied":{"cost":{"input":2,"output":5}}
+		}},
+		"c":{"models":{"m":{"cost":{"input":2,"output":5,"cache_write":4}}}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows["m"].Cost; got == nil || got.Rates != (Rates{Input: 2, Output: 7, CacheRead: 0.3}) {
+		t.Fatalf("winning rates = %+v", got)
+	}
+	if got := rows["free"].Cost; got == nil || *got != (Cost{}) {
+		t.Fatalf("explicitly free model = %+v", got)
+	}
+	for _, id := range []string{"tied", "partial", "broken", "negative"} {
+		if got := rows[id].Cost; got != nil {
+			t.Errorf("%s: unexpected price %+v", id, got)
+		}
+	}
+	if got := rows["broken"].ContextWindow; got != 8192 {
+		t.Fatalf("malformed price lost the context limit: %d", got)
+	}
+}
+
 func TestLookupResolvesAffixedAndPrefixedIDs(t *testing.T) {
 	body := `{
 	  "google": {

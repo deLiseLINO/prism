@@ -24,6 +24,11 @@ type Facts struct {
 	MaxOutput     int      `json:"maxOutput,omitempty"`
 	Image         *bool    `json:"image,omitempty"`
 	Efforts       []string `json:"efforts,omitempty"`
+	Cost          *Cost    `json:"cost,omitempty"`
+}
+
+func (f Facts) empty() bool {
+	return f.ContextWindow == 0 && f.MaxOutput == 0 && f.Image == nil && len(f.Efforts) == 0 && f.Cost == nil
 }
 
 type Index struct {
@@ -164,6 +169,7 @@ type providerSlot struct {
 	output  fieldVote[int]
 	image   fieldVote[bool]
 	efforts fieldVote[string]
+	cost    fieldVote[Cost]
 }
 
 type vote struct {
@@ -171,6 +177,7 @@ type vote struct {
 	outputs map[int]int
 	images  map[bool]int
 	efforts map[string]int
+	costs   map[Cost]int
 }
 
 func tally[K comparable](counts *map[K]int, key K) {
@@ -192,6 +199,9 @@ func (v *vote) add(row Facts) {
 	}
 	if len(row.Efforts) > 0 {
 		tally(&v.efforts, strings.Join(row.Efforts, ","))
+	}
+	if row.Cost != nil {
+		tally(&v.costs, *row.Cost)
 	}
 }
 
@@ -226,6 +236,9 @@ func (v vote) facts() Facts {
 	}
 	if key, ok := majority(v.efforts); ok {
 		out.Efforts = strings.Split(key, ",")
+	}
+	if cost, ok := majority(v.costs); ok {
+		out.Cost = &cost
 	}
 	return out
 }
@@ -264,6 +277,9 @@ func Parse(body []byte) (map[string]Facts, error) {
 					slot.image.add(*row.facts.Image, true)
 				}
 				slot.efforts.add(strings.Join(row.facts.Efforts, ","), len(row.facts.Efforts) > 0)
+				if cost := row.facts.Cost; cost != nil {
+					slot.cost.add(*cost, true)
+				}
 			}
 		}
 		for match, slot := range local {
@@ -280,7 +296,10 @@ func Parse(body []byte) (map[string]Facts, error) {
 			if key, ok := slot.efforts.decided(); ok {
 				ballot.Efforts = strings.Split(key, ",")
 			}
-			if ballot.ContextWindow == 0 && ballot.MaxOutput == 0 && ballot.Image == nil && len(ballot.Efforts) == 0 {
+			if cost, ok := slot.cost.decided(); ok {
+				ballot.Cost = &cost
+			}
+			if ballot.empty() {
 				continue
 			}
 			v := acc[match]
@@ -294,7 +313,7 @@ func Parse(body []byte) (map[string]Facts, error) {
 	out := make(map[string]Facts, len(acc))
 	for id, v := range acc {
 		facts := v.facts()
-		if facts.ContextWindow == 0 && facts.MaxOutput == 0 && facts.Image == nil && len(facts.Efforts) == 0 {
+		if facts.empty() {
 			continue
 		}
 		out[id] = facts
@@ -317,6 +336,7 @@ func parseModel(key string, raw json.RawMessage) (parsedModel, bool) {
 		Modalities struct {
 			Input json.RawMessage `json:"input"`
 		} `json:"modalities"`
+		Cost             json.RawMessage `json:"cost"`
 		ReasoningOptions json.RawMessage `json:"reasoning_options"`
 	}
 	if err := json.Unmarshal(raw, &row); err != nil {
@@ -334,6 +354,7 @@ func parseModel(key string, raw json.RawMessage) (parsedModel, bool) {
 		MaxOutput:     windowVote(row.Limit.Output),
 		Image:         imageVote(row.Modalities.Input),
 		Efforts:       effortVote(row.ReasoningOptions),
+		Cost:          parseCost(row.Cost),
 	}}, true
 }
 

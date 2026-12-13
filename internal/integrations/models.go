@@ -1,5 +1,7 @@
 package integrations
 
+import "github.com/deLiseLINO/prism/internal/catalog"
+
 type ID string
 
 const (
@@ -28,6 +30,7 @@ type Model struct {
 	Name                   string
 	ContextWindow          int
 	MaxOutputTokens        int
+	Cost                   *catalog.Cost
 	ImageInput             bool
 	ReasoningEfforts       []string
 	DefaultReasoningEffort string

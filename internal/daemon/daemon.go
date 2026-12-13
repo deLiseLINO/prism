@@ -465,6 +465,7 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 					Name:                   id + "/" + model,
 					ContextWindow:          snap.Config.ResolveContextWindow(id, model),
 					MaxOutputTokens:        snap.Config.ResolveMaxOutput(id, model),
+					Cost:                   snap.Config.ResolveCost(model),
 					ImageInput:             sidecar || snap.Config.ResolveImageInput(id, model),
 					ReasoningEfforts:       efforts,
 					DefaultReasoningEffort: config.DefaultReasoningEffort(efforts),
@@ -934,7 +935,7 @@ func run(opts options) error {
 	go watchIntegrations(ctx, cfg.Subscribe(), intg)
 	go pusher.Run(ctx, cfg.Subscribe(), credentialsChanged)
 	go accounts.renewAhead(ctx, 2*pushInterval+renewAheadMargin)
-	go refreshModelCatalog(ctx, modelCatalog, client)
+	go refreshModelCatalog(ctx, modelCatalog, client, intg)
 	ln, err := net.Listen("tcp", opts.listen)
 	if err != nil {
 		return err
@@ -979,13 +980,19 @@ func run(opts options) error {
 	return nil
 }
 
-func refreshModelCatalog(ctx context.Context, index *modelcat.Index, client *http.Client) {
-	refresh := func() {
-		if err := index.Refresh(ctx, client); err != nil && ctx.Err() == nil {
+func refreshCatalogOnce(ctx context.Context, index *modelcat.Index, client *http.Client, ints *integrations.Registry) {
+	if err := index.Refresh(ctx, client); err != nil {
+		if ctx.Err() == nil {
 			log.Printf("prism: model catalog refresh: %v", err)
 		}
+		return
 	}
-	refresh()
+	// Startup can publish a cached model list before the first fetch completes.
+	applyEnabled(ints, integrations.Omp)
+}
+
+func refreshModelCatalog(ctx context.Context, index *modelcat.Index, client *http.Client, ints *integrations.Registry) {
+	refreshCatalogOnce(ctx, index, client, ints)
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()
 	for {
@@ -993,7 +1000,7 @@ func refreshModelCatalog(ctx context.Context, index *modelcat.Index, client *htt
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			refresh()
+			refreshCatalogOnce(ctx, index, client, ints)
 		}
 	}
 }

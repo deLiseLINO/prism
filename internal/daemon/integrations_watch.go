@@ -24,8 +24,8 @@ func watchIntegrations(ctx context.Context, changes <-chan struct{}, ints *integ
 	}
 }
 
-func applyEnabled(ints *integrations.Registry) {
-	for _, result := range ints.ApplyEnabled() {
+func applyEnabled(ints *integrations.Registry, ids ...integrations.ID) {
+	for _, result := range ints.ApplyEnabled(ids...) {
 		log.Printf("prism: auto-apply %s: %s", result.ID, result.Reason)
 	}
 }

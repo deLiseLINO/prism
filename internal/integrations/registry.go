@@ -99,10 +99,9 @@ func (r *Registry) RollbackForced(id ID, force bool) ApplyResult {
 	return module.Rollback()
 }
 
-// ApplyEnabled applies every enabled registered module under the registry
-// mutex, mirroring Apply's serialization: overlapping callers never race a
-// staged write. Returns only the non-OK results.
-func (r *Registry) ApplyEnabled() []ApplyResult {
+// ApplyEnabled applies the requested enabled modules, or all enabled modules
+// when no IDs are supplied. It serializes writes and returns only refusals.
+func (r *Registry) ApplyEnabled(ids ...ID) []ApplyResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.enabled == nil {
@@ -110,7 +109,10 @@ func (r *Registry) ApplyEnabled() []ApplyResult {
 	}
 	enabled := r.enabled()
 	var refused []ApplyResult
-	for _, id := range IDs {
+	if len(ids) == 0 {
+		ids = IDs
+	}
+	for _, id := range ids {
 		if !enabled[id] {
 			continue
 		}

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/deLiseLINO/prism/internal/catalog"
 )
 
 type OmpProviderSpec struct {
@@ -151,6 +153,15 @@ func yamlEndpointRe(key string) *regexp.Regexp {
 	return re
 }
 
+func appendRates(lines []string, indent string, rates catalog.Rates) []string {
+	return append(lines,
+		fmt.Sprintf("%sinput: %g", indent, rates.Input),
+		fmt.Sprintf("%soutput: %g", indent, rates.Output),
+		fmt.Sprintf("%scacheRead: %g", indent, rates.CacheRead),
+		fmt.Sprintf("%scacheWrite: %g", indent, rates.CacheWrite),
+	)
+}
+
 func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) string {
 	pad := strings.Repeat(" ", indent)
 	body := pad + pad
@@ -189,6 +200,14 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 					fields+"contextWindow: "+fmt.Sprintf("%d", model.ContextWindow),
 					fields+"maxTokens: "+fmt.Sprintf("%d", maxTokensFor(model)),
 				)
+			}
+			if cost := model.Cost; cost != nil {
+				lines = appendRates(append(lines, fields+"cost:"), fields+pad, cost.Rates)
+				if tier := cost.LongContext; tier.InputThreshold > 0 {
+					lines = append(lines, fields+pad+"longContext:",
+						fmt.Sprintf("%sinputThreshold: %d", fields+pad+pad, tier.InputThreshold))
+					lines = appendRates(lines, fields+pad+pad, tier.Rates)
+				}
 			}
 			efforts := effortsFor(model, ompThinkingEfforts)
 			if rung := defaultEffort(efforts, model.DefaultReasoningEffort); rung != "" {
