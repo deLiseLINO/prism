@@ -793,6 +793,7 @@ func run(opts options) error {
 	client := &http.Client{Timeout: 30 * time.Second, Transport: upstream}
 	quotas := newQuotaTable(pool, cfg, client)
 	env := newDaemonEnv(opts.credentialPath, cfg, pool, quotas, registry, creds, client, &http.Client{Transport: upstream})
+	env.discovery = newDiscoveryLedger(filepath.Join(filepath.Dir(opts.configPath), "discovery.json"))
 	credentialsChanged := make(chan struct{}, 1)
 	noteCredentials := func() {
 		select {
@@ -947,8 +948,9 @@ func run(opts options) error {
 	h := server.New(server.Options{Planner: planner, Registry: registry, Pool: pool, Config: cfg, Management: mgmt.Handler(), ManagementToken: opts.mgmtToken, WebUI: webUI, Usage: usageStore, RequestLog: rlog}).Handler()
 	httpServer := &http.Server{Addr: opts.listen, Handler: h}
 	changes := cfg.Subscribe()
-	env.reconcileOnce(ctx)
-	go env.loop(ctx, changes)
+	// Listing models waits on upstreams, so it starts once the port is open
+	// and the providers already serve the models the config holds.
+	due := env.reconcileLocal(ctx)
 	// A catalog refresh changes the limits and prices baked into client
 	// configs without touching the daemon config, so it replays the pass too.
 	go watchIntegrations(ctx, mergeSignals(ctx, cfg.Subscribe(), modelCatalog.Subscribe()), intg)
@@ -969,6 +971,8 @@ func run(opts options) error {
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpServer.Serve(ln) }()
+	go env.discover(ctx, due)
+	go env.loop(ctx, changes)
 	select {
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
