@@ -68,22 +68,18 @@ func (s *Server) discoverConnected(ctx context.Context, snap config.Snapshot, li
 	if s.syncer == nil {
 		return snap, "model discovery is not available, so add the provider's models by hand"
 	}
-	for range 3 {
-		updated, err := s.syncModels(ctx, snap, link.ID, snap.Generation)
-		if errors.Is(err, config.ErrStaleGeneration) {
-			snap = s.cfg.Get()
-			continue
-		}
-		if err != nil {
-			reason := err.Error()
-			if link.Key != "" {
-				reason = strings.ReplaceAll(reason, link.Key, connectlink.MaskKey(link.Key))
-			}
-			return snap, "model discovery failed: " + reason
-		}
-		return updated, ""
+	updated, err := s.syncModelsLatest(ctx, link.ID)
+	if errors.Is(err, config.ErrStaleGeneration) {
+		return s.cfg.Get(), "model discovery stopped because the config kept changing"
 	}
-	return s.cfg.Get(), "model discovery stopped because the config kept changing"
+	if err != nil {
+		reason := err.Error()
+		if link.Key != "" {
+			reason = strings.ReplaceAll(reason, link.Key, connectlink.MaskKey(link.Key))
+		}
+		return s.cfg.Get(), "model discovery failed: " + reason
+	}
+	return updated, ""
 }
 
 func connectPlan(link connectlink.Link, exists bool) ConnectPlan {

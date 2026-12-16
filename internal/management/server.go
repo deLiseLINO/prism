@@ -579,15 +579,15 @@ func foldRawModelSettings(doc *config.Document, id string) {
 
 func (s *Server) providersSyncModels(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	expected, ok := generationFromQuery(w, r)
-	if !ok {
-		return
-	}
 	if s.syncer == nil {
 		writeError(w, http.StatusNotImplemented, "unsupported", "model sync is not wired")
 		return
 	}
-	updated, err := s.syncModels(r.Context(), s.cfg.Get(), id, expected)
+	updated, err := s.syncModelsLatest(r.Context(), id)
+	if errors.Is(err, config.ErrStaleGeneration) {
+		writeError(w, http.StatusConflict, "stale_generation", "config kept changing while the models were synced")
+		return
+	}
 	if err != nil {
 		writeMutationError(w, err)
 		return
@@ -598,6 +598,22 @@ func (s *Server) providersSyncModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, ProviderMutationResponse{Generation: updated.Generation, Provider: v})
+}
+
+// syncModelsLatest syncs the models of provider id onto the current config.
+// The sync only lays the provider's listing over whatever the config holds,
+// so a config that moved on underneath, mostly through background discovery
+// or host sync, is read again and the sync repeated instead of refused.
+func (s *Server) syncModelsLatest(ctx context.Context, id string) (config.Snapshot, error) {
+	for range 3 {
+		snap := s.cfg.Get()
+		updated, err := s.syncModels(ctx, snap, id, snap.Generation)
+		if errors.Is(err, config.ErrStaleGeneration) {
+			continue
+		}
+		return updated, err
+	}
+	return config.Snapshot{}, config.ErrStaleGeneration
 }
 
 // syncModels merges the provider's remote model listing into snap and
