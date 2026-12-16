@@ -1,6 +1,7 @@
 package management
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -243,6 +244,67 @@ func TestSyncModelsKeepsCustomProviderIDsExact(t *testing.T) {
 			p := syncModelsRequest(t, env, "edge", []string{"gemini-3.7-flash-high", "gemini-3.8-flash-high"}, []string{"gemini-3.8-flash-high"}).Providers["edge"]
 			if !reflect.DeepEqual(p.ModelSettings, map[string]config.ModelSettings{"gemini-3.7-flash-high": {ContextWindow: 2000}}) {
 				t.Fatalf("custom provider settings = %+v", p.ModelSettings)
+			}
+		})
+	}
+}
+
+type movingSyncer struct {
+	fakeSyncer
+	cfg    *config.Manager
+	writes int
+}
+
+func (m *movingSyncer) RemoteModels(ctx context.Context, id string, p config.Provider) (ModelListing, error) {
+	if m.writes > 0 {
+		m.writes--
+		snap := m.cfg.Get()
+		doc := snap.Config
+		other := doc.Providers["other"]
+		other.Models = append(other.Models, fmt.Sprintf("bg-%d", m.writes))
+		doc.Providers["other"] = other
+		if _, err := m.cfg.Update(doc, snap.Generation); err != nil {
+			return ModelListing{}, err
+		}
+	}
+	return m.fakeSyncer.RemoteModels(ctx, id, p)
+}
+
+func TestSyncModelsRebasesOntoConfigThatMovedOn(t *testing.T) {
+	cases := []struct {
+		name     string
+		writes   int
+		wantCode int
+	}{
+		{"moved twice", 2, http.StatusOK},
+		{"kept moving", 3, http.StatusConflict},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env, _ := syncModelsEnv(t, config.Document{
+				Version: config.SchemaVersion,
+				Providers: map[string]config.Provider{
+					"edge":  {Wire: config.WireOpenAIChat, BaseURL: "https://edge.example/v1"},
+					"other": {Wire: config.WireOpenAIChat, BaseURL: "https://other.example/v1"},
+				},
+			})
+			stale := env.cfg.Get().Generation
+			syncer := &movingSyncer{fakeSyncer: fakeSyncer{models: map[string][]ListedModel{"edge": {{ID: "model-a"}}}}, cfg: env.cfg, writes: tc.writes}
+			env.srv.syncer = syncer
+			rec := env.do(t, http.MethodPost, "/api/v1/providers/edge/sync-models?expectedGeneration="+strconv.FormatUint(stale, 10), "")
+			if rec.Code != tc.wantCode {
+				t.Fatalf("sync status = %d, want %d, body=%s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			doc := env.cfg.Get().Config
+			if got := len(doc.Providers["other"].Models); got != tc.writes {
+				t.Fatalf("background writes kept = %d, want %d", got, tc.writes)
+			}
+			edge := doc.Providers["edge"].Models
+			if tc.wantCode == http.StatusOK && !slices.Equal(edge, []string{"model-a"}) {
+				t.Fatalf("edge models = %v, want [model-a]", edge)
+			}
+			if tc.wantCode != http.StatusOK && len(edge) != 0 {
+				t.Fatalf("edge models written after the conflict: %v", edge)
 			}
 		})
 	}
