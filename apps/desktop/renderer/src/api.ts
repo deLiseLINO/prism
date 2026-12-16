@@ -17,6 +17,7 @@ import type {
   IntegrationToggleResponse,
   IntegrationToggleWrite,
   ManagementReply,
+  ModelCostView,
   ModelView,
   PoolSettingsView,
   ProviderModelMode,
@@ -315,7 +316,10 @@ export interface ProviderWrite {
 }
 
 export interface ModelSettingsView {
+  readonly alias?: string
   readonly contextWindow?: number
+  readonly maxOutput?: number
+  readonly cost?: ModelCostView
   readonly imageInput?: boolean
   readonly reasoningEfforts?: readonly string[]
   readonly wire?: 'responses' | 'chat' | 'messages'

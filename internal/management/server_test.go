@@ -1671,3 +1671,79 @@ func TestProviderModelWireOverrideRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderReplaceNormalizesAndValidatesModelAlias(t *testing.T) {
+	env := newEnv(t)
+	doc := config.Document{
+		Version: config.SchemaVersion,
+		Providers: map[string]config.Provider{
+			"gw": {Wire: config.WireOpenAIChat, BaseURL: "http://up/v1", Models: []string{"google/x-free", "y"}},
+		},
+	}
+	if _, err := env.cfg.Update(doc, 0); err != nil {
+		t.Fatal(err)
+	}
+	put := func(settings string) *httptest.ResponseRecorder {
+		gen := env.cfg.Get().Generation
+		return env.do(t, http.MethodPut, "/api/v1/providers/gw", fmt.Sprintf(`{"wire":"chat","modelSettings":%s,"expectedGeneration":%d}`, settings, gen))
+	}
+	if rec := put(`{"google/x-free":{"alias":"  x  ","maxOutput":4000,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body %s", rec.Code, rec.Body.String())
+	}
+	s := env.cfg.Get().Config.Providers["gw"].ModelSettings["google/x-free"]
+	if s.Alias != "x" || s.MaxOutput != 4000 || s.Cost == nil {
+		t.Fatalf("stored settings = %+v", s)
+	}
+	if rec := put(`{"google/x-free":{"alias":"google/x-free"}}`); rec.Code != http.StatusOK {
+		t.Fatalf("self alias status = %d", rec.Code)
+	}
+	if got := env.cfg.Get().Config.Providers["gw"].ModelSettings["google/x-free"].Alias; got != "" {
+		t.Fatalf("alias equal to the id kept: %q", got)
+	}
+	for _, bad := range []string{
+		`{"google/x-free":{"alias":"y"}}`,
+		`{"google/x-free":{"alias":"a"},"y":{"alias":"a"}}`,
+		`{"google/x-free":{"alias":"a b"}}`,
+		`{"google/x-free":{"cost":{"input":-1}}}`,
+		`{"google/x-free":{"maxOutput":-1}}`,
+	} {
+		if rec := put(bad); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", bad, rec.Code)
+		}
+	}
+	rec := env.do(t, http.MethodGet, "/api/v1/providers?verbose=true", "")
+	got := decodeBody[ProvidersResponse](t, rec)
+	if f := got.Providers[0].ResolvedFacts["y"]; f.CostSource != "none" || f.Cost != nil {
+		t.Fatalf("resolved facts = %+v", f)
+	}
+}
+
+func TestSyncDropsAliasTakenByListedModel(t *testing.T) {
+	env, syncer := syncModelsEnv(t, config.Document{
+		Version: config.SchemaVersion,
+		Providers: map[string]config.Provider{
+			"edge": {Wire: config.WireOpenAIChat, BaseURL: "https://edge.example/v1", Models: []string{"long/id"}, ModelSettings: map[string]config.ModelSettings{"long/id": {Alias: "short", ContextWindow: 1000}}},
+		},
+	})
+	syncer.models["edge"] = []ListedModel{{ID: "short"}}
+	syncModelsRequest(t, env, "edge", []string{"long/id", "short"}, []string{"short"})
+	s := env.cfg.Get().Config.Providers["edge"].ModelSettings["long/id"]
+	if s.Alias != "" || s.ContextWindow != 1000 {
+		t.Fatalf("settings = %+v", s)
+	}
+}
+
+func TestDropUnusableAliasesClearsSelfAndShadowedAliases(t *testing.T) {
+	p := config.Provider{
+		Models: []string{"a", "b", "c"},
+		ModelSettings: map[string]config.ModelSettings{
+			"a": {Alias: "a", ContextWindow: 1},
+			"b": {Alias: "c"},
+			"c": {Alias: "ok"},
+		},
+	}
+	dropUnusableAliases(&p)
+	if p.ModelSettings["a"].Alias != "" || p.ModelSettings["a"].ContextWindow != 1 || p.ModelSettings["b"].Alias != "" || p.ModelSettings["c"].Alias != "ok" {
+		t.Fatalf("settings = %+v", p.ModelSettings)
+	}
+}

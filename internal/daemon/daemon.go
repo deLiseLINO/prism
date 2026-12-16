@@ -437,7 +437,7 @@ func (c catalog) Models(ctx context.Context) ([]provider.Model, error) {
 			if slices.Contains(p.DisabledModels, model) || d.ImageModel(id, model) {
 				continue
 			}
-			out = append(out, provider.Model{ID: canon.ModelID(id + "/" + model)})
+			out = append(out, provider.Model{ID: canon.ModelID(id + "/" + p.ExposedName(model))})
 		}
 	}
 	return out, nil
@@ -460,15 +460,16 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 					continue
 				}
 				efforts := snap.Config.ResolveReasoningEfforts(id, model)
+				exposed := id + "/" + p.ExposedName(model)
 				entry := integrations.Model{
-					ID:                     id + "/" + model,
-					Name:                   id + "/" + model,
+					ID:                     exposed,
+					Name:                   exposed,
 					ContextWindow:          snap.Config.ResolveContextWindow(id, model),
 					MaxOutputTokens:        snap.Config.ResolveMaxOutput(id, model),
 					ImageInput:             sidecar || snap.Config.ResolveImageInput(id, model),
 					ReasoningEfforts:       efforts,
 					DefaultReasoningEffort: config.DefaultReasoningEffort(efforts),
-					Cost:                   integrationCost(snap.Config.ResolveCost(model)),
+					Cost:                   integrationCost(snap.Config.ResolveCost(id, model)),
 				}
 				if snap.Config.ResolveWire(id, model) == config.WireAnthropicMessages {
 					entry.API = "anthropic-messages"
@@ -512,7 +513,8 @@ func integrationImageModels(m *config.Manager) func() []integrations.Model {
 				if slices.Contains(p.DisabledModels, model) || !snap.Config.ImageModel(id, model) {
 					continue
 				}
-				out = append(out, integrations.Model{ID: id + "/" + model, Name: id + "/" + model})
+				exposed := id + "/" + p.ExposedName(model)
+				out = append(out, integrations.Model{ID: exposed, Name: exposed})
 			}
 		}
 		slices.SortFunc(out, func(a, b integrations.Model) int { return strings.Compare(a.ID, b.ID) })

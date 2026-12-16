@@ -509,3 +509,44 @@ func TestQuotaRefreshWithoutQuotaEndpointKeepsStoredSnapshot(t *testing.T) {
 		t.Fatalf("refresh = %+v, err=%v, want stored snapshot and no error", snap, err)
 	}
 }
+
+func TestCatalogAndIntegrationModelsPublishAlias(t *testing.T) {
+	m, err := config.Open(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Update(config.Document{
+		Version: config.SchemaVersion,
+		Providers: map[string]config.Provider{
+			"gw": {
+				Wire:    config.WireOpenAIChat,
+				BaseURL: "http://up/v1",
+				Models:  []string{"google/gemini-4-neon-free", "google/img-free"},
+				Discovered: map[string]config.DiscoveredFacts{
+					"google/img-free": {Kind: config.ModelKindImage},
+				},
+				ModelSettings: map[string]config.ModelSettings{
+					"google/gemini-4-neon-free": {Alias: "gemini-4-neon", ContextWindow: 100000, MaxOutput: 5000, Cost: &config.ModelCost{Input: 1, Output: 4}},
+					"google/img-free":           {Alias: "img"},
+				},
+			},
+		},
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	got := integrationModels(m)()
+	if len(got) != 1 || got[0].ID != "gw/gemini-4-neon" || got[0].Name != "gw/gemini-4-neon" {
+		t.Fatalf("integration models = %+v", got)
+	}
+	if got[0].ContextWindow != 100000 || got[0].MaxOutputTokens != 5000 || got[0].Cost == nil || got[0].Cost.Input != 1 || got[0].Cost.Output != 4 {
+		t.Fatalf("aliased model facts = %+v", got[0])
+	}
+	images := integrationImageModels(m)()
+	if len(images) != 1 || images[0].ID != "gw/img" {
+		t.Fatalf("image models = %+v", images)
+	}
+	listed, _ := catalog{m}.Models(context.Background())
+	if len(listed) != 1 || listed[0].ID != "gw/gemini-4-neon" {
+		t.Fatalf("catalog = %+v", listed)
+	}
+}

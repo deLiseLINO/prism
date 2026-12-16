@@ -17,6 +17,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/catalog"
 	"github.com/deLiseLINO/prism/internal/config"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/provider"
@@ -51,6 +52,61 @@ type modelWire struct {
 	SupportedReasoningLevels []string               `json:"supported_reasoning_levels,omitempty"`
 	DefaultReasoningLevel    string                 `json:"default_reasoning_level,omitempty"`
 	Metadata                 *modelMetadataWire     `json:"metadata,omitempty"`
+	Pricing                  *modelPricingWire      `json:"pricing,omitempty"`
+}
+
+// modelPricingWire is the OpenRouter pricing object: USD per token, as
+// decimal strings. Cache legs are left out when the model has no such price.
+type modelPricingWire struct {
+	Prompt          string `json:"prompt"`
+	Completion      string `json:"completion"`
+	InputCacheRead  string `json:"input_cache_read,omitempty"`
+	InputCacheWrite string `json:"input_cache_write,omitempty"`
+}
+
+// perTokenString divides a per-million price by 1e6 by moving the decimal
+// point of its shortest representation, so no float rounding noise appears.
+func perTokenString(perMillion float64) string {
+	s := strconv.FormatFloat(perMillion, 'f', -1, 64)
+	intPart, frac, _ := strings.Cut(s, ".")
+	if len(intPart) < 7 {
+		intPart = strings.Repeat("0", 7-len(intPart)) + intPart
+	}
+	cut := len(intPart) - 6
+	out := strings.TrimLeft(intPart[:cut], "0")
+	if out == "" {
+		out = "0"
+	}
+	tail := strings.TrimRight(intPart[cut:]+frac, "0")
+	if tail == "" {
+		return out
+	}
+	return out + "." + tail
+}
+
+// pricingWire renders a list price per token. A manual price states every
+// leg, so its zero cache legs are sent as "0" rather than omitted.
+func pricingWire(c *catalog.Cost, manual bool) *modelPricingWire {
+	if c == nil {
+		return nil
+	}
+	perToken := func(perMillion float64) string {
+		if perMillion <= 0 {
+			if manual {
+				return "0"
+			}
+			return ""
+		}
+		return perTokenString(perMillion)
+	}
+	out := &modelPricingWire{Prompt: perToken(c.Input), Completion: perToken(c.Output), InputCacheRead: perToken(c.CacheRead), InputCacheWrite: perToken(c.CacheWrite)}
+	if out.Prompt == "" {
+		out.Prompt = "0"
+	}
+	if out.Completion == "" {
+		out.Completion = "0"
+	}
+	return out
 }
 
 type modelTopProviderWire struct {
@@ -100,8 +156,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			if slices.Contains(p.DisabledModels, model) {
 				continue
 			}
+			exposed := p.ExposedName(model)
 			if d.ImageModel(providerName, model) {
-				id := providerName + "/" + model
+				id := providerName + "/" + exposed
 				if _, exists := ids[id]; !exists {
 					keys = append(keys, id)
 					ids[id] = struct{}{}
@@ -109,7 +166,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			alias := "claude-" + providerName + "--" + model
+			alias := "claude-" + providerName + "--" + exposed
 			if keyBlocked(d, alias) {
 				continue
 			}
@@ -139,16 +196,19 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				SupportsVision:  &v,
 			}
 		}
-		f := resolveListedFacts(d, k)
-		row.ContextLength = f.window
-		row.MaxOutputTokens = f.maxOutput
-		if f.window > 0 || f.maxOutput > 0 {
-			row.TopProvider = &modelTopProviderWire{ContextLength: f.window, MaxCompletionTokens: f.maxOutput}
-		}
-		row.SupportedReasoningLevels = f.efforts
-		row.DefaultReasoningLevel = config.DefaultReasoningEffort(f.efforts)
-		if f.name != "" {
-			row.Metadata = &modelMetadataWire{DisplayName: f.name}
+		if _, isImage := images[k]; !isImage {
+			f := resolveListedFacts(d, k)
+			row.ContextLength = f.window
+			row.MaxOutputTokens = f.maxOutput
+			if f.window > 0 || f.maxOutput > 0 {
+				row.TopProvider = &modelTopProviderWire{ContextLength: f.window, MaxCompletionTokens: f.maxOutput}
+			}
+			row.SupportedReasoningLevels = f.efforts
+			row.DefaultReasoningLevel = config.DefaultReasoningEffort(f.efforts)
+			if f.name != "" {
+				row.Metadata = &modelMetadataWire{DisplayName: f.name}
+			}
+			row.Pricing = pricingWire(f.cost, f.costManual)
 		}
 		data = append(data, row)
 	}
@@ -164,6 +224,11 @@ type listedFacts struct {
 	maxOutput int
 	efforts   []string
 	name      string
+	// cost is the list price; nil when unknown, or when a combo's targets
+	// do not agree on one.
+	cost *catalog.Cost
+	// costManual is set when every price behind cost is a manual override.
+	costManual bool
 }
 
 // resolveListedFacts resolves the facts behind a /v1/models row the way the
@@ -182,7 +247,7 @@ func resolveListedFacts(d config.Document, key string) listedFacts {
 	}
 	if providerID, model, err := parseAliasKey(d, key); err == nil {
 		f := resolveTargetFacts(d, providerID, model)
-		f.name = providerID + "/" + model
+		f.name = providerID + "/" + d.Providers[providerID].ExposedName(model)
 		return f
 	}
 	return listedFacts{}
@@ -196,7 +261,7 @@ func resolveValueFacts(d config.Document, v string) listedFacts {
 	if !ok {
 		return listedFacts{}
 	}
-	return resolveTargetFacts(d, providerID, model)
+	return resolveTargetFacts(d, providerID, d.Providers[providerID].ResolveModelName(model))
 }
 
 // resolveComboFacts lists what holds for whichever enabled target serves the
@@ -209,12 +274,16 @@ func resolveComboFacts(d config.Document, c config.Combo) listedFacts {
 		if targetDisabled(d, t.Provider, t.Model) {
 			continue
 		}
-		tf := resolveTargetFacts(d, t.Provider, t.Model)
+		tf := resolveTargetFacts(d, t.Provider, d.Providers[t.Provider].ResolveModelName(t.Model))
 		if first {
-			f.window, f.maxOutput, f.efforts = tf.window, tf.maxOutput, slices.Clone(tf.efforts)
+			f.window, f.maxOutput, f.efforts, f.cost, f.costManual = tf.window, tf.maxOutput, slices.Clone(tf.efforts), tf.cost, tf.costManual
 			first = false
 			continue
 		}
+		if !sameLegs(f.cost, tf.cost) {
+			f.cost = nil
+		}
+		f.costManual = f.costManual && tf.costManual
 		f.window = minKnown(f.window, tf.window)
 		f.maxOutput = minKnown(f.maxOutput, tf.maxOutput)
 		if f.efforts != nil {
@@ -227,6 +296,10 @@ func resolveComboFacts(d config.Document, c config.Combo) listedFacts {
 	return f
 }
 
+func sameLegs(a, b *catalog.Cost) bool {
+	return a != nil && b != nil && a.Input == b.Input && a.Output == b.Output && a.CacheRead == b.CacheRead && a.CacheWrite == b.CacheWrite
+}
+
 // minKnown is the smaller of two limits, or zero (unknown) when either is.
 func minKnown(a, b int) int {
 	if a == 0 || b == 0 {
@@ -236,9 +309,12 @@ func minKnown(a, b int) int {
 }
 
 func resolveTargetFacts(d config.Document, providerID, model string) listedFacts {
+	cs := d.ResolveCostSource(providerID, model)
 	f := listedFacts{
-		maxOutput: d.ResolveMaxOutputSource(providerID, model).MaxOutput,
-		efforts:   d.ResolveEffortsSource(providerID, model).Efforts,
+		maxOutput:  d.ResolveMaxOutputSource(providerID, model).MaxOutput,
+		efforts:    d.ResolveEffortsSource(providerID, model).Efforts,
+		cost:       cs.Cost,
+		costManual: cs.Source == "manual",
 	}
 	if s, ok := d.Providers[providerID].ModelSettings[model]; ok && s.ContextWindow > 0 {
 		f.window = s.ContextWindow
@@ -268,7 +344,7 @@ func resolveListedVision(d config.Document, key string) (bool, bool) {
 		return resolveTargetVision(d, providerID, model, sidecar)
 	}
 	if providerID, model, ok := strings.Cut(key, "/"); ok {
-		return resolveTargetVision(d, providerID, model, sidecar)
+		return resolveTargetVision(d, providerID, d.Providers[providerID].ResolveModelName(model), sidecar)
 	}
 	return false, false
 }
@@ -281,7 +357,7 @@ func resolveValueVision(d config.Document, v string, sidecar bool) (bool, bool) 
 	if !ok {
 		return false, false
 	}
-	return resolveTargetVision(d, providerID, model, sidecar)
+	return resolveTargetVision(d, providerID, d.Providers[providerID].ResolveModelName(model), sidecar)
 }
 
 func resolveComboVision(d config.Document, c config.Combo, sidecar bool) (bool, bool) {

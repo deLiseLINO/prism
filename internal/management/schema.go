@@ -85,6 +85,11 @@ type ResolvedFacts struct {
 	Wire            string   `json:"wire,omitempty"`
 	WireSource      string   `json:"wireSource,omitempty"`
 	Kind            string   `json:"kind,omitempty"`
+	// Cost is the catalog list price in USD per million tokens, the one a
+	// model returns to without a manual price; CostSource is "catalog" or
+	// "none" (Cost omitted).
+	Cost       *config.ModelCost `json:"cost,omitempty"`
+	CostSource string            `json:"costSource,omitempty"`
 }
 
 type ListedModel struct {

@@ -122,3 +122,75 @@ func TestTargetCarriesCatalogMaxOutput(t *testing.T) {
 		}
 	}
 }
+
+func aliasDoc() config.Document {
+	return config.Document{
+		Version: config.SchemaVersion,
+		Providers: map[string]config.Provider{
+			"gw": {
+				Wire:    config.WireOpenAIChat,
+				BaseURL: "http://localhost",
+				Models:  []string{"google/gemini-4-neon-free", "plain"},
+				ModelSettings: map[string]config.ModelSettings{
+					"google/gemini-4-neon-free": {Alias: "gemini-4-neon", ImageInput: boolPtr(true), MaxOutput: 9000},
+				},
+			},
+		},
+	}
+}
+
+func TestPlanRoutesModelAliasToUpstreamModel(t *testing.T) {
+	doc := aliasDoc()
+	p := &ConfigPlanner{get: func() config.Document { return doc }}
+	for _, key := range []string{
+		"gw/gemini-4-neon",
+		"claude-gw--gemini-4-neon",
+		"gw/google/gemini-4-neon-free",
+		"claude-gw--google/gemini-4-neon-free",
+	} {
+		plan, ok := p.Plan(canon.ModelID(key))
+		if !ok {
+			t.Fatalf("%s: plan not found", key)
+		}
+		target := plan.Targets[0]
+		if target.Model != "google/gemini-4-neon-free" || !target.ImageInput || target.MaxOutputTokens != 9000 {
+			t.Fatalf("%s: target = %+v", key, target)
+		}
+	}
+}
+
+func TestPlanKeepsRoutesAndCombosOnStoredIDs(t *testing.T) {
+	doc := aliasDoc()
+	doc.Routes = map[string]string{"fast": "gw/google/gemini-4-neon-free"}
+	doc.Combos = map[string]config.Combo{"c": {Strategy: config.ComboFailover, Targets: []config.Target{{Provider: "gw", Model: "google/gemini-4-neon-free"}}}}
+	p := &ConfigPlanner{get: func() config.Document { return doc }}
+	for _, key := range []string{"fast", "c"} {
+		plan, ok := p.Plan(canon.ModelID(key))
+		if !ok || plan.Targets[0].Model != "google/gemini-4-neon-free" {
+			t.Fatalf("%s: plan = %+v ok=%v", key, plan, ok)
+		}
+	}
+}
+
+func TestPlanResolvesAliasInRoutesAndCombos(t *testing.T) {
+	doc := aliasDoc()
+	doc.Routes = map[string]string{"fast": "gw/gemini-4-neon"}
+	doc.Combos = map[string]config.Combo{"c": {Strategy: config.ComboFailover, Targets: []config.Target{{Provider: "gw", Model: "gemini-4-neon"}}}}
+	p := &ConfigPlanner{get: func() config.Document { return doc }}
+	for _, key := range []string{"fast", "c"} {
+		plan, ok := p.Plan(canon.ModelID(key))
+		if !ok || len(plan.Targets) != 1 || plan.Targets[0].Model != "google/gemini-4-neon-free" {
+			t.Fatalf("%s: plan = %+v ok=%v", key, plan, ok)
+		}
+	}
+	if !targetDisabled(withDisabled(doc, "google/gemini-4-neon-free"), "gw", "gemini-4-neon") {
+		t.Fatal("alias of a disabled model is not disabled")
+	}
+}
+
+func withDisabled(d config.Document, model string) config.Document {
+	p := d.Providers["gw"]
+	p.DisabledModels = []string{model}
+	d.Providers["gw"] = p
+	return d
+}

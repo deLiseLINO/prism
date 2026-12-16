@@ -975,3 +975,8 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 .st-error--flush { padding: 0; }
 .st-input--area { width: 100%; height: 110px; padding: 8px; resize: vertical; }
 .lrow-note--card { border-radius: 10px; }
+.msm-custom .text-input.msm-alias { width: 100%; max-width: 280px; }
+.msm-error { color: var(--danger, #e5484d); }
+.msm-prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.msm-price { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.msm-price .text-input { --ctl-h: var(--h-sm); width: 110px; }

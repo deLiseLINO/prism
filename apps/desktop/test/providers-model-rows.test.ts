@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clineCatalogModels, defaultEffort, disabledAfterCatalogToggle, rungChips, visibleModelRows } from '../renderer/src/views/ProvidersView'
+import { takenModelNames, clineCatalogModels, defaultEffort, disabledAfterCatalogToggle, rungChips, visibleModelRows, modelIdTaken } from '../renderer/src/views/ProvidersView'
 
 describe('default effort rung', () => {
   it('prefers medium, then high, then the first rung', () => {
@@ -33,6 +33,19 @@ describe('model row selection', () => {
   })
 })
 
+describe('aliases in model rows', () => {
+  it('matches the needle against a published alias', () => {
+    expect(visibleModelRows(['vendor/chat-b-free', 'other'], 'chat-b', { 'vendor/chat-b-free': { alias: 'Chat-B' } })).toEqual(['vendor/chat-b-free'])
+    expect(visibleModelRows(['m1', 'm2'], 'neon', { m2: { alias: 'neon' } })).toEqual(['m2'])
+  })
+
+  it('treats an existing alias as a taken model id', () => {
+    expect(modelIdTaken(['m1'], { m1: { alias: 'neon' } }, 'neon')).toBe(true)
+    expect(modelIdTaken(['m1'], { m1: { alias: 'neon' } }, 'm1')).toBe(true)
+    expect(modelIdTaken(['m1'], { m1: { alias: 'neon' } }, 'fresh')).toBe(false)
+  })
+})
+
 it('splits cline models into free and pass without touching other ids', () => {
   const models = ['cline-free/kimi-k3', 'stealth/pixel-canary', 'cline-pass/glm-5.3']
   expect(clineCatalogModels(models, 'free')).toEqual(['cline-free/kimi-k3'])
@@ -44,4 +57,12 @@ it('toggles only the visible cline catalog', () => {
   const free = ['cline-free/kimi-k3']
   expect(disabledAfterCatalogToggle(disabled, free, true)).toEqual(['cline-pass/glm-5.3', 'cline-free/kimi-k3'])
   expect(disabledAfterCatalogToggle(['cline-free/kimi-k3', 'cline-pass/glm-5.3'], free, false)).toEqual(['cline-pass/glm-5.3'])
+})
+
+it('lists the ids and aliases of the other models as taken names', () => {
+  const provider = {
+    models: ['google/x-free', 'y', 'z'],
+    modelSettings: { 'google/x-free': { alias: 'x' }, y: { alias: 'why' }, z: {} },
+  }
+  expect(takenModelNames(provider, 'y')).toEqual(['google/x-free', 'z', 'x'])
 })

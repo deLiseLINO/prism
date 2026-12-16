@@ -46,6 +46,7 @@ var nonProviderFields = []string{
 	"Providers{}.ModelSettings{key}",
 	"Providers{}.ModelSettings{}.ReasoningEfforts[]",
 	"Providers{}.ModelSettings{}.Wire",
+	"Providers{}.ModelSettings{}.Alias",
 	"Providers{}.Pool.AccountsPath",
 	"Combos{key}",
 	"Combos{}.Targets[].Model",
