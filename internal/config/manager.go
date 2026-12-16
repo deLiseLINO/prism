@@ -338,6 +338,10 @@ func cloneModelSettings(m map[string]ModelSettings) map[string]ModelSettings {
 			v.ReasoningEfforts = append([]string(nil), v.ReasoningEfforts...)
 		}
 		v.ImageInput = cloneBool(v.ImageInput)
+		if v.Cost != nil {
+			c := *v.Cost
+			v.Cost = &c
+		}
 		out[k] = v
 	}
 	return out

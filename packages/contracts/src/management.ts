@@ -106,6 +106,15 @@ export interface DiscoveredFacts {
   readonly kind?: 'image'
 }
 
+// List price in USD per million tokens. ResolvedFacts.cost is the catalog price the model returns
+// to when its manual price is cleared.
+export interface ModelCostView {
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+}
+
 export interface ResolvedFacts {
   readonly contextWindow: number
   readonly contextSource: 'listing' | 'catalog' | 'global'
@@ -116,10 +125,15 @@ export interface ResolvedFacts {
   readonly wire?: string
   readonly wireSource?: 'model' | 'provider'
   readonly kind?: 'image'
+  readonly cost?: ModelCostView
+  readonly costSource?: 'catalog' | 'none'
 }
 
 export interface ModelSettingsView {
+  readonly alias?: string
   readonly contextWindow?: number
+  readonly maxOutput?: number
+  readonly cost?: ModelCostView
   readonly imageInput?: boolean
   readonly reasoningEfforts?: readonly string[]
   readonly wire?: 'responses' | 'chat' | 'messages'

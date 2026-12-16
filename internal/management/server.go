@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -451,7 +452,7 @@ func (s *Server) commitProvider(ctx context.Context, snap config.Snapshot, id st
 		})
 	}
 	if body.ModelSettings != nil {
-		next.ModelSettings = *body.ModelSettings
+		next.ModelSettings = normalizeModelAliases(*body.ModelSettings)
 	}
 	if body.Enabled != nil {
 		next.Enabled = body.Enabled
@@ -547,7 +548,8 @@ func foldRawModelSettings(doc *config.Document, id string) {
 	}
 	if len(p.ModelSettings) > 0 {
 		settings := make(map[string]config.ModelSettings, len(p.ModelSettings))
-		for model, s := range p.ModelSettings {
+		for _, model := range slices.Sorted(maps.Keys(p.ModelSettings)) {
+			s := p.ModelSettings[model]
 			if logical := antigravity.LogicalModel(model); logical != "" && logical != model {
 				if _, exists := settings[logical]; !exists {
 					settings[logical] = s
@@ -557,6 +559,7 @@ func foldRawModelSettings(doc *config.Document, id string) {
 			settings[model] = s
 		}
 		p.ModelSettings = settings
+		dropUnusableAliases(&p)
 	}
 	if len(p.DisabledModels) > 0 {
 		disabled := make([]string, 0, len(p.DisabledModels))
@@ -766,6 +769,7 @@ func mergeListing(doc *config.Document, id string, listing ModelListing) {
 	next.DisabledModels = slices.DeleteFunc(next.DisabledModels, func(model string) bool {
 		return !slices.Contains(next.Models, model)
 	})
+	dropShadowedAliases(&next)
 	removed := make(map[string]bool)
 	for _, model := range p.Models {
 		if !slices.Contains(next.Models, model) {
@@ -798,6 +802,29 @@ func mergeListing(doc *config.Document, id string, listing ModelListing) {
 	}
 	if len(unroutable) > 0 {
 		dropRemovedModelTargets(doc, id, unroutable)
+	}
+}
+
+// dropShadowedAliases clears an alias a listing has since made the stored id
+// of another model: the id keeps its name and the alias would be ambiguous.
+func dropShadowedAliases(p *config.Provider) {
+	for model, s := range p.ModelSettings {
+		if s.Alias != "" && s.Alias != model && slices.Contains(p.Models, s.Alias) {
+			s.Alias = ""
+			p.ModelSettings[model] = s
+		}
+	}
+}
+
+// dropUnusableAliases clears aliases a model-id rewrite made invalid: one that
+// now equals its own id or another model's id.
+func dropUnusableAliases(p *config.Provider) {
+	dropShadowedAliases(p)
+	for model, s := range p.ModelSettings {
+		if s.Alias == model {
+			s.Alias = ""
+			p.ModelSettings[model] = s
+		}
 	}
 }
 
@@ -851,10 +878,12 @@ func resolvedFacts(doc config.Document, id string, p config.Provider) map[string
 	out := make(map[string]ResolvedFacts, len(p.Models))
 	for _, model := range p.Models {
 		ctx := doc.ResolveContextSource(id, model)
-		limit := doc.ResolveMaxOutputSource(id, model)
+		limit := doc.ResolveMaxOutputFallback(id, model)
 		img := doc.ResolveImageSource(id, model)
 		eff := doc.ResolveEffortsSource(id, model)
+		cost := doc.ResolveCostFallback(model)
 		facts := ResolvedFacts{
+			CostSource:      cost.Source,
 			ContextWindow:   ctx.Window,
 			ContextSource:   ctx.Source,
 			MaxOutput:       limit.MaxOutput,
@@ -863,6 +892,9 @@ func resolvedFacts(doc config.Document, id string, p config.Provider) map[string
 			ImageSource:     img.Source,
 			Efforts:         eff.Efforts,
 			EffortsSource:   eff.Source,
+		}
+		if c := cost.Cost; c != nil {
+			facts.Cost = &config.ModelCost{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite}
 		}
 		if p.Wire.Custom() {
 			facts.Wire = string(doc.ResolveWire(id, model))
@@ -1044,6 +1076,21 @@ func (s *Server) providersModelMode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ProviderMutationResponse{Generation: updated.Generation, Provider: v})
 }
 
+// normalizeModelAliases trims every alias and drops one that is blank or
+// equals the model's own id, so a client can clear an alias by sending either.
+func normalizeModelAliases(settings map[string]config.ModelSettings) map[string]config.ModelSettings {
+	for model, s := range settings {
+		if alias := strings.TrimSpace(s.Alias); alias != s.Alias || alias == model {
+			if alias == model {
+				alias = ""
+			}
+			s.Alias = alias
+			settings[model] = s
+		}
+	}
+	return settings
+}
+
 func switchModelMode(p config.Provider, mode config.ModelMode) config.Provider {
 	next := p
 	next.ModelMode = mode
@@ -1084,8 +1131,14 @@ func switchModelMode(p config.Provider, mode config.ModelMode) config.Provider {
 		next.SyncedModels = synced
 	}
 	settings := make(map[string]config.ModelSettings, len(p.ModelSettings))
-	for m, s := range p.ModelSettings {
-		for _, id := range modeRow(m, mode, catalog) {
+	for _, m := range slices.Sorted(maps.Keys(p.ModelSettings)) {
+		s := p.ModelSettings[m]
+		row := modeRow(m, mode, catalog)
+		if len(row) > 1 {
+			// One alias cannot name several wire ids.
+			s.Alias = ""
+		}
+		for _, id := range row {
 			if slices.Contains(models, id) {
 				if _, exists := settings[id]; !exists {
 					settings[id] = s
@@ -1097,6 +1150,7 @@ func switchModelMode(p config.Provider, mode config.ModelMode) config.Provider {
 		next.ModelSettings = nil
 	} else {
 		next.ModelSettings = settings
+		dropUnusableAliases(&next)
 	}
 	discovered := make(map[string]config.DiscoveredFacts, len(p.Discovered))
 	for m, facts := range p.Discovered {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ModelSettingsView, ProviderView, ProvidersView as ProvidersViewData } from '@prism/contracts'
+import type { ModelCostView, ModelSettingsView, ProviderView, ProvidersView as ProvidersViewData } from '@prism/contracts'
 import { AsyncBoundary, Banner, Button, Confirm, Empty, SearchInput, Toggle } from '../components/Ui'
 import { Dialog, DialogSection, PageHeader, StatusChip } from '../components/Patterns'
 import { useAsync, useTask, describeError } from '../useAsync'
@@ -83,12 +83,39 @@ export function rungChips(model: string, settings: Readonly<Record<string, Model
   return efforts.map((effort) => ({ effort, defaultRung: effort === def }))
 }
 
+// Names a model of this provider may not take as its alias: the stored ids and
+// the aliases of every other model.
+export function takenModelNames(provider: Pick<ProviderView, 'models' | 'modelSettings'>, model: string): readonly string[] {
+  const names = (provider.models ?? []).filter((m) => m !== model)
+  for (const [other, settings] of Object.entries(provider.modelSettings ?? {})) {
+    if (other !== model && settings.alias !== undefined && settings.alias !== '') names.push(settings.alias)
+  }
+  return names
+}
+
+// The catalog price the model falls back to without a manual one.
+export function catalogCostFallback(provider: Pick<ProviderView, 'resolvedFacts'>, model: string): ModelCostView | undefined {
+  return provider.resolvedFacts?.[model]?.cost
+}
+
 export function visibleModelRows(
   models: readonly string[],
   needle: string,
+  modelSettings?: Readonly<Record<string, { readonly alias?: string }>>,
 ): readonly string[] {
   if (needle === '') return models
-  return models.filter((m) => m.toLowerCase().includes(needle))
+  return models.filter(
+    (m) => m.toLowerCase().includes(needle) || (modelSettings?.[m]?.alias ?? '').toLowerCase().includes(needle),
+  )
+}
+
+// A new model id may not repeat a stored id or a name some model publishes.
+export function modelIdTaken(
+  models: readonly string[],
+  modelSettings: Readonly<Record<string, { readonly alias?: string }>> | undefined,
+  id: string,
+): boolean {
+  return models.includes(id) || Object.values(modelSettings ?? {}).some((s) => s.alias === id)
 }
 
 export function clineCatalogModels(models: readonly string[], catalog: 'free' | 'pass'): readonly string[] {
@@ -202,7 +229,7 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
 
   async function addModelSubmit(): Promise<void> {
     const value = addModel.trim()
-    if (value === '' || models.includes(value)) return
+    if (value === '' || modelIdTaken(models, provider.modelSettings, value)) return
     const ok = await task.run(() =>
       api.replaceProvider(provider.id, buildWrite(provider, generation, { models: [...models, value] })),
     )
@@ -255,12 +282,12 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
   const settings = provider.modelSettings ?? {}
   const needle = modelFilter.trim().toLowerCase()
   const cataloged = provider.wire === 'cline' ? clineCatalogModels(models, catalog) : models
-  const listedModels = visibleModelRows(cataloged, needle)
+  const listedModels = visibleModelRows(cataloged, needle, settings)
 
   const visibleCount = needle === '' ? cataloged.length : listedModels.length
   const allOff = cataloged.length === 0 || cataloged.every((model) => disabledModels.includes(model))
   const allOn = cataloged.length === 0 || cataloged.every((model) => !disabledModels.includes(model))
-  const duplicate = addModel.trim() === '' || models.includes(addModel.trim())
+  const duplicate = addModel.trim() === '' || modelIdTaken(models, provider.modelSettings, addModel.trim())
   const enabled = provider.enabled ?? true
 
   return (
@@ -399,7 +426,10 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
                 <span className="lrow__lead"><span className="mdot" aria-hidden="true" /></span>
                 <div className="lrow__main">
                   <div className="lrow__title">
-                    <span className="num" title={model}>{model}</span>
+                    <span className="num" title={model}>{modelSettings?.[model]?.alias ?? model}</span>
+                    {modelSettings?.[model]?.alias !== undefined ? (
+                      <span className="badge badge--muted num" title={`Upstream id ${model}`}>{model}</span>
+                    ) : null}
                     {fresh ? <span className="badge badge--ok">new</span> : null}
                     {manual ? <span className="badge badge--muted">manual</span> : null}
                     {wireTag !== null ? <span className="badge badge--muted">{wireTag}</span> : null}
@@ -492,6 +522,11 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
           providerWire={provider.wire}
           contextSource={provider.resolvedFacts?.[modalModel]?.contextSource ?? 'global'}
           resolvedImage={provider.resolvedImage?.[modalModel] === true}
+          fallbackMaxOutput={provider.resolvedFacts?.[modalModel]?.maxOutput ?? 0}
+          maxOutputSource={provider.resolvedFacts?.[modalModel]?.maxOutputSource ?? 'none'}
+          fallbackCost={catalogCostFallback(provider, modalModel)}
+          costSource={provider.resolvedFacts?.[modalModel]?.costSource ?? 'none'}
+          takenNames={takenModelNames(provider, modalModel)}
           initial={modalNew ? undefined : settings[modalModel]}
           busy={task.running}
           onCancel={() => {

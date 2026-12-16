@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -203,10 +204,60 @@ func (d Document) ResolveAutoPromptCache(providerID string) bool {
 const DefaultContextWindow = 256000
 
 type ModelSettings struct {
-	ContextWindow    int      `json:"contextWindow,omitempty"`
+	ContextWindow int `json:"contextWindow,omitempty"`
+	// MaxOutput overrides the model's output token limit; zero keeps the
+	// listing or catalog value.
+	MaxOutput        int      `json:"maxOutput,omitempty"`
 	ImageInput       *bool    `json:"imageInput,omitempty"`
 	ReasoningEfforts []string `json:"reasoningEfforts,omitempty"`
 	Wire             Wire     `json:"wire,omitempty"`
+	// Cost overrides the model's list price. Nil keeps the catalog price; a
+	// price with every leg zero marks the model free.
+	Cost *ModelCost `json:"cost,omitempty"`
+	// Alias is the name clients see and request for this model instead of
+	// its stored id. The stored id stays the upstream id: discovery, sync,
+	// disabled models and these settings keep keying on it, and requests
+	// reach the upstream under it. Empty means no alias.
+	Alias string `json:"alias,omitempty"`
+}
+
+// ModelCost is a manually set list price in USD per million tokens.
+type ModelCost struct {
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead"`
+	CacheWrite float64 `json:"cacheWrite"`
+}
+
+func (c ModelCost) valid() bool {
+	for _, v := range []float64{c.Input, c.Output, c.CacheRead, c.CacheWrite} {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// ExposedName is the name clients use for a stored model: its alias when one
+// is set, the stored id otherwise.
+func (p Provider) ExposedName(model string) string {
+	if alias := p.ModelSettings[model].Alias; alias != "" {
+		return alias
+	}
+	return model
+}
+
+// ResolveModelName maps a name a client used back to the stored model id: the
+// model that carries name as its alias, else name itself. Validation keeps an
+// alias off every stored id, so a stored id always resolves to itself and a
+// route, combo or client config written before an alias was set keeps working.
+func (p Provider) ResolveModelName(name string) string {
+	for model, s := range p.ModelSettings {
+		if s.Alias != "" && s.Alias == name && model != name {
+			return model
+		}
+	}
+	return name
 }
 
 // ModelKind separates listed models that do not serve chat turns from the
@@ -280,9 +331,35 @@ func (d Document) catalogFacts(model string) catalog.Facts {
 	return d.catalog.Lookup(model)
 }
 
-// ResolveCost is the model's list price from the catalog, nil when unknown.
-func (d Document) ResolveCost(model string) *catalog.Cost {
-	return d.catalogFacts(model).Cost
+// CostSource is a model's list price and where it came from: "manual"
+// (modelSettings), "catalog", or "none" with a nil Cost.
+type CostSource struct {
+	Cost   *catalog.Cost
+	Source string
+}
+
+// ResolveCost is the model's list price, nil when unknown.
+func (d Document) ResolveCost(providerID, model string) *catalog.Cost {
+	return d.ResolveCostSource(providerID, model).Cost
+}
+
+func (d Document) ResolveCostSource(providerID, model string) CostSource {
+	if s, ok := d.Providers[providerID].ModelSettings[model]; ok && s.Cost != nil {
+		c := &catalog.Cost{Input: s.Cost.Input, Output: s.Cost.Output, CacheRead: s.Cost.CacheRead, CacheWrite: s.Cost.CacheWrite}
+		if base := d.catalogFacts(model).Cost; base != nil {
+			c.LongContext = base.LongContext
+		}
+		return CostSource{Cost: c, Source: "manual"}
+	}
+	return d.ResolveCostFallback(model)
+}
+
+// ResolveCostFallback is the price without the manual override.
+func (d Document) ResolveCostFallback(model string) CostSource {
+	if c := d.catalogFacts(model).Cost; c != nil {
+		return CostSource{Cost: c, Source: "catalog"}
+	}
+	return CostSource{Source: "none"}
 }
 
 func (d Document) ResolveContextWindow(providerID, model string) int {
@@ -295,6 +372,15 @@ func (d Document) ResolveMaxOutput(providerID, model string) int {
 }
 
 func (d Document) ResolveMaxOutputSource(providerID, model string) MaxOutputSource {
+	if s, ok := d.Providers[providerID].ModelSettings[model]; ok && s.MaxOutput > 0 {
+		return MaxOutputSource{MaxOutput: s.MaxOutput, Source: "manual"}
+	}
+	return d.ResolveMaxOutputFallback(providerID, model)
+}
+
+// ResolveMaxOutputFallback is the output limit without the manual override:
+// what the model returns to when the override is cleared.
+func (d Document) ResolveMaxOutputFallback(providerID, model string) MaxOutputSource {
 	if facts, ok := d.Providers[providerID].Discovered[model]; ok && facts.MaxOutput != nil && *facts.MaxOutput > 0 {
 		return MaxOutputSource{MaxOutput: *facts.MaxOutput, Source: "listing"}
 	}
@@ -587,6 +673,9 @@ func (d Document) validate() error {
 }
 
 func (p Provider) validateModelSettings(providerID string) error {
+	if err := p.validateModelAliases(providerID); err != nil {
+		return err
+	}
 	for model, s := range p.ModelSettings {
 		if model == "" {
 			return fmt.Errorf("%w: providers.%s.modelSettings model key", ErrEmptyField, providerID)
@@ -597,6 +686,12 @@ func (p Provider) validateModelSettings(providerID string) error {
 
 		if s.ContextWindow < 0 {
 			return fmt.Errorf("%w: providers.%s.modelSettings[%s].contextWindow", ErrInvalidValue, providerID, model)
+		}
+		if s.MaxOutput < 0 {
+			return fmt.Errorf("%w: providers.%s.modelSettings[%s].maxOutput", ErrInvalidValue, providerID, model)
+		}
+		if s.Cost != nil && !s.Cost.valid() {
+			return fmt.Errorf("%w: providers.%s.modelSettings[%s].cost", ErrInvalidValue, providerID, model)
 		}
 
 		for _, e := range s.ReasoningEfforts {
@@ -616,6 +711,38 @@ func (p Provider) validateModelSettings(providerID string) error {
 				return fmt.Errorf("%w: providers.%s.baseURL required for modelSettings[%s].wire %q", ErrInvalidValue, providerID, model, s.Wire)
 			}
 		}
+	}
+	return nil
+}
+
+var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`)
+
+// validateModelAliases keeps aliases usable as a name clients request: no
+// surrounding or inner whitespace and no control characters, never the stored
+// id of another model, and unique within the provider.
+func (p Provider) validateModelAliases(providerID string) error {
+	models := make([]string, 0, len(p.ModelSettings))
+	for model, s := range p.ModelSettings {
+		if s.Alias != "" {
+			models = append(models, model)
+		}
+	}
+	slices.Sort(models)
+	owner := make(map[string]string, len(models))
+	for _, model := range models {
+		alias := p.ModelSettings[model].Alias
+		if !aliasPattern.MatchString(alias) || strings.Contains(alias, "//") {
+			return fmt.Errorf("%w: providers.%s.modelSettings[%s].alias %q", ErrInvalidValue, providerID, model, alias)
+		}
+		if alias != model {
+			if _, isSettingsKey := p.ModelSettings[alias]; isSettingsKey || slices.Contains(p.Models, alias) {
+				return fmt.Errorf("%w: providers.%s.modelSettings[%s].alias %q is the id of another model", ErrInvalidValue, providerID, model, alias)
+			}
+		}
+		if other, taken := owner[alias]; taken {
+			return fmt.Errorf("%w: providers.%s.modelSettings[%s].alias %q is already the alias of %q", ErrInvalidValue, providerID, model, alias, other)
+		}
+		owner[alias] = model
 	}
 	return nil
 }
@@ -691,6 +818,7 @@ func (d Document) validateRouteValue(v string) error {
 	if !ok {
 		return fmt.Errorf("%w: unknown provider %q in %q", ErrInvalidTarget, provider, v)
 	}
+	model = p.ResolveModelName(model)
 	if len(p.Models) > 0 && !contains(p.Models, model) {
 		return fmt.Errorf("%w: unknown model %q for provider %q", ErrInvalidTarget, model, provider)
 	}
@@ -708,6 +836,7 @@ func (d Document) validateTarget(provider, model string) error {
 	if !ok {
 		return fmt.Errorf("%w: unknown provider %q", ErrInvalidTarget, provider)
 	}
+	model = p.ResolveModelName(model)
 	if len(p.Models) > 0 && !contains(p.Models, model) {
 		return fmt.Errorf("%w: unknown model %q for provider %q", ErrInvalidTarget, model, provider)
 	}
@@ -774,6 +903,7 @@ func (d Document) validateVisionSidecar() error {
 	if !p.IsEnabled() {
 		return fmt.Errorf("%w: visionSidecar.target provider %q is disabled", ErrInvalidTarget, providerID)
 	}
+	model = p.ResolveModelName(model)
 	if len(p.Models) > 0 && !contains(p.Models, model) {
 		return fmt.Errorf("%w: visionSidecar.target unknown model %q for provider %q", ErrInvalidTarget, model, providerID)
 	}

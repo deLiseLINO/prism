@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contextCaption, draftFromSettings, draftToSettings } from '../renderer/src/components/ModelSettingsModal'
+import { aliasProblem, contextCaption, draftFromSettings, draftToSettings, priceProblem } from '../renderer/src/components/ModelSettingsModal'
 
 describe('model settings draft', () => {
   it('omits imageInput until the user touches the toggle', () => {
@@ -48,5 +48,35 @@ describe('model settings draft', () => {
     expect(contextCaption('catalog', 500000)).toBe('catalog 500,000')
     expect(contextCaption('listing', 128000)).toBe('listing 128,000')
     expect(contextCaption('global', 256000)).toBe('global 256,000')
+  })
+
+  it('round-trips alias, max output and a price, trimming the alias', () => {
+    const cost = { input: 1.5, output: 6, cacheRead: 0.15, cacheWrite: 0 }
+    const draft = draftFromSettings({ alias: 'neon', maxOutput: 8192, cost })
+    expect(draft.alias).toBe('neon')
+    expect(draftToSettings(draft, 'responses')).toEqual({ alias: 'neon', maxOutput: 8192, cost })
+    expect(draftToSettings({ ...draft, alias: '  neon2 ' }, 'responses')).toMatchObject({ alias: 'neon2' })
+  })
+
+  it('clearing alias, max output or price drops the keys; an all-zero price stays', () => {
+    const draft = draftFromSettings({ alias: 'neon', maxOutput: 8192, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } })
+    expect(draftToSettings({ ...draft, alias: '   ', maxOutput: null, cost: null }, 'responses')).toEqual({})
+    const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+    expect(draftToSettings({ ...draft, cost: free }, 'responses').cost).toEqual(free)
+  })
+
+  it('parses price text and flags unusable aliases', () => {
+    for (const ok of ['0', '0.05', '12']) expect(priceProblem(ok)).toBeNull()
+    for (const bad of ['', '.', '1.2.3', '-1', '1e-3', '1,5', '.5', '5.']) expect(priceProblem(bad)).not.toBeNull()
+    expect(aliasProblem('a/b', 'm', [])).toBeNull()
+    expect(aliasProblem('a//b', 'm', [])).not.toBeNull()
+    expect(aliasProblem('-a', 'm', [])).not.toBeNull()
+    expect(aliasProblem('a\nb: c', 'm', [])).not.toBeNull()
+    expect(aliasProblem('a"b', 'm', [])).not.toBeNull()
+    expect(aliasProblem('', 'm', ['x'])).toBeNull()
+    expect(aliasProblem('m', 'm', ['m'])).toBeNull()
+    expect(aliasProblem('a b', 'm', [])).not.toBeNull()
+    expect(aliasProblem('x', 'm', ['x'])).not.toBeNull()
+    expect(aliasProblem('fresh', 'm', ['x'])).toBeNull()
   })
 })

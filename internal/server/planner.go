@@ -43,17 +43,18 @@ func (p *ConfigPlanner) Plan(model canon.ModelID) (routing.Plan, bool) {
 	if !ok {
 		return routing.Plan{}, false
 	}
-	t, err := targetFor(d, providerID, modelName)
+	t, err := targetFor(d, providerID, d.Providers[providerID].ResolveModelName(modelName))
 	if err != nil {
 		return routing.Plan{}, false
 	}
 	return routing.Plan{Targets: []provider.Target{t}}, true
 }
 
-// parseAliasKey splits a claude-<provider>--<model> alias. Provider and model
-// ids may themselves contain "--", so the first separator is not always the
-// right one: a split naming a configured model wins, and otherwise the first
-// split is used.
+// parseAliasKey splits a claude-<provider>--<model> alias into the provider
+// and its stored model id. Provider and model ids may themselves contain
+// "--", so the first separator is not always the right one: a split naming a
+// configured model wins, and otherwise the first split is used. The name may
+// be a model's alias; the id returned is the stored one.
 func parseAliasKey(d config.Document, key string) (providerID, modelName string, err error) {
 	providerID, modelName, err = ingressmessages.ParseModelAlias(key)
 	if err != nil {
@@ -71,11 +72,13 @@ func parseAliasKey(d config.Document, key string) (providerID, modelName string,
 		if candidate == "" || name == "" {
 			continue
 		}
-		if p, ok := d.Providers[candidate]; ok && slices.Contains(p.Models, name) {
-			return candidate, name, nil
+		if p, ok := d.Providers[candidate]; ok {
+			if model := p.ResolveModelName(name); slices.Contains(p.Models, model) {
+				return candidate, model, nil
+			}
 		}
 	}
-	return providerID, modelName, nil
+	return providerID, d.Providers[providerID].ResolveModelName(modelName), nil
 }
 
 func (p *ConfigPlanner) planFor(d config.Document, v string) (routing.Plan, bool) {
@@ -86,7 +89,7 @@ func (p *ConfigPlanner) planFor(d config.Document, v string) (routing.Plan, bool
 	if !ok {
 		return routing.Plan{}, false
 	}
-	t, err := targetFor(d, providerID, modelName)
+	t, err := targetFor(d, providerID, d.Providers[providerID].ResolveModelName(modelName))
 	if err != nil {
 		return routing.Plan{}, false
 	}
@@ -96,10 +99,11 @@ func (p *ConfigPlanner) planFor(d config.Document, v string) (routing.Plan, bool
 func comboPlan(d config.Document, c config.Combo) routing.Plan {
 	targets := make([]provider.Target, 0, len(c.Targets))
 	for _, t := range c.Targets {
-		if targetDisabled(d, t.Provider, t.Model) {
+		model := d.Providers[t.Provider].ResolveModelName(t.Model)
+		if targetDisabled(d, t.Provider, model) {
 			continue
 		}
-		pt, err := targetFor(d, t.Provider, t.Model)
+		pt, err := targetFor(d, t.Provider, model)
 		if err != nil {
 			return routing.Plan{}
 		}
@@ -118,6 +122,7 @@ func targetFor(d config.Document, providerID, model string) (provider.Target, er
 // imageTargetFor resolves a model the images route may serve: an enabled
 // image generation model of an OpenAI-compatible provider.
 func imageTargetFor(d config.Document, providerID, model string) (provider.Target, error) {
+	model = d.Providers[providerID].ResolveModelName(model)
 	if !d.ImageModel(providerID, model) {
 		return provider.Target{}, config.ErrInvalidTarget
 	}
@@ -178,7 +183,7 @@ func targetDisabled(d config.Document, providerID, model string) bool {
 	if !ok {
 		return false
 	}
-	return !p.IsEnabled() || slices.Contains(p.DisabledModels, model)
+	return !p.IsEnabled() || slices.Contains(p.DisabledModels, p.ResolveModelName(model))
 }
 
 func wireFor(w config.Wire) provider.Wire {

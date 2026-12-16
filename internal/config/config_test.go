@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -757,5 +758,166 @@ func TestManualEffortsBeatCatalog(t *testing.T) {
 	}
 	if got := doc.ResolveEffortsSource("p", "c"); got.Source != "none" || got.Efforts != nil {
 		t.Fatalf("unknown = %+v", got)
+	}
+}
+
+func TestValidateModelAlias(t *testing.T) {
+	doc := func(models []string, settings map[string]ModelSettings) Document {
+		return Document{Version: SchemaVersion, Providers: map[string]Provider{
+			"p": {Wire: WireOpenAIChat, BaseURL: "http://up", Models: models, ModelSettings: settings},
+		}}
+	}
+	cases := []struct {
+		name     string
+		models   []string
+		settings map[string]ModelSettings
+		ok       bool
+	}{
+		{"plain alias", []string{"google/x-free"}, map[string]ModelSettings{"google/x-free": {Alias: "x"}}, true},
+		{"alias equal to own id", []string{"m"}, map[string]ModelSettings{"m": {Alias: "m"}}, true},
+		{"leading space", []string{"m"}, map[string]ModelSettings{"m": {Alias: " a"}}, false},
+		{"inner space", []string{"m"}, map[string]ModelSettings{"m": {Alias: "a b"}}, false},
+		{"yaml injection", []string{"m"}, map[string]ModelSettings{"m": {Alias: "a:\"b"}}, false},
+		{"leading dash", []string{"m"}, map[string]ModelSettings{"m": {Alias: "-a"}}, false},
+		{"double slash", []string{"m"}, map[string]ModelSettings{"m": {Alias: "a//b"}}, false},
+		{"safe punctuation", []string{"m"}, map[string]ModelSettings{"m": {Alias: "a.b_c:d/e+f-g"}}, true},
+		{"control char", []string{"m"}, map[string]ModelSettings{"m": {Alias: "a\n"}}, false},
+		{"another model's id", []string{"m", "n"}, map[string]ModelSettings{"m": {Alias: "n"}}, false},
+		{"another model's id with settings only", nil, map[string]ModelSettings{"m": {Alias: "n"}, "n": {}}, false},
+		{"duplicate alias", []string{"m", "n"}, map[string]ModelSettings{"m": {Alias: "a"}, "n": {Alias: "a"}}, false},
+		{"alias swap is not allowed", []string{"m", "n"}, map[string]ModelSettings{"m": {Alias: "n"}, "n": {Alias: "m"}}, false},
+	}
+	for _, c := range cases {
+		err := doc(c.models, c.settings).validate()
+		if c.ok && err != nil {
+			t.Fatalf("%s: unexpected error %v", c.name, err)
+		}
+		if !c.ok && !errors.Is(err, ErrInvalidValue) {
+			t.Fatalf("%s: err = %v, want ErrInvalidValue", c.name, err)
+		}
+	}
+}
+
+func TestModelAliasResolution(t *testing.T) {
+	p := Provider{Models: []string{"google/x-free", "plain"}, ModelSettings: map[string]ModelSettings{
+		"google/x-free": {Alias: "x"},
+		"plain":         {ContextWindow: 1000},
+	}}
+	if got := p.ExposedName("google/x-free"); got != "x" {
+		t.Fatalf("exposed = %q", got)
+	}
+	if got := p.ExposedName("plain"); got != "plain" {
+		t.Fatalf("exposed plain = %q", got)
+	}
+	if got := p.ResolveModelName("x"); got != "google/x-free" {
+		t.Fatalf("resolve alias = %q", got)
+	}
+	for _, name := range []string{"google/x-free", "plain", "unknown"} {
+		if got := p.ResolveModelName(name); got != name {
+			t.Fatalf("resolve %q = %q, want itself", name, got)
+		}
+	}
+}
+
+func TestManagerCloneKeepsModelAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	m, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := m.Get().Config
+	doc.Providers = map[string]Provider{"p": {Wire: WireOpenAIChat, BaseURL: "http://up", Models: []string{"m"}, ModelSettings: map[string]ModelSettings{"m": {Alias: "a"}}}}
+	if _, err := m.Update(doc, m.Get().Generation); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Get().Config.Providers["p"].ModelSettings["m"].Alias; got != "a" {
+		t.Fatalf("alias after update = %q", got)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Get().Config.Providers["p"].ModelSettings["m"].Alias; got != "a" {
+		t.Fatalf("alias after reopen = %q", got)
+	}
+}
+
+func TestManualMaxOutputAndCostBeatCatalog(t *testing.T) {
+	doc := Document{Providers: map[string]Provider{
+		"p": {Models: []string{"a", "b"}, ModelSettings: map[string]ModelSettings{
+			"a": {MaxOutput: 8000, Cost: &ModelCost{}},
+			"b": {Cost: &ModelCost{Input: 1, Output: 2}},
+		}},
+	}}
+	doc.setCatalog(staticCatalog{
+		"a": {MaxOutput: 64000, Cost: &catalog.Cost{Input: 5, Output: 15}},
+		"b": {MaxOutput: 64000, Cost: &catalog.Cost{Input: 5, Output: 15}},
+		"c": {Cost: &catalog.Cost{Input: 3, Output: 9}},
+	})
+	if got := doc.ResolveMaxOutputSource("p", "a"); got.MaxOutput != 8000 || got.Source != "manual" {
+		t.Fatalf("manual max output = %+v", got)
+	}
+	if got := doc.ResolveMaxOutputSource("p", "b"); got.MaxOutput != 64000 || got.Source != "catalog" {
+		t.Fatalf("catalog max output = %+v", got)
+	}
+	free := doc.ResolveCostSource("p", "a")
+	if free.Source != "manual" || free.Cost == nil || free.Cost.Input != 0 || free.Cost.Output != 0 {
+		t.Fatalf("explicit zero price = %+v", free)
+	}
+	if got := doc.ResolveCostSource("p", "b"); got.Source != "manual" || got.Cost.Input != 1 || got.Cost.Output != 2 {
+		t.Fatalf("manual price = %+v", got)
+	}
+	if got := doc.ResolveCostSource("p", "c"); got.Source != "catalog" || got.Cost.Input != 3 {
+		t.Fatalf("catalog price = %+v", got)
+	}
+	if got := doc.ResolveCostSource("p", "missing"); got.Source != "none" || got.Cost != nil {
+		t.Fatalf("unknown price = %+v", got)
+	}
+}
+
+func TestValidateModelMaxOutputAndCost(t *testing.T) {
+	doc := func(s ModelSettings) Document {
+		return Document{Version: SchemaVersion, Providers: map[string]Provider{
+			"p": {Wire: WireOpenAIChat, BaseURL: "http://up", Models: []string{"m"}, ModelSettings: map[string]ModelSettings{"m": s}},
+		}}
+	}
+	for name, s := range map[string]ModelSettings{
+		"negative max output": {MaxOutput: -1},
+		"negative input":      {Cost: &ModelCost{Input: -0.1}},
+		"negative cache":      {Cost: &ModelCost{CacheWrite: -1}},
+	} {
+		if err := doc(s).validate(); !errors.Is(err, ErrInvalidValue) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	if err := doc(ModelSettings{MaxOutput: 4096, Cost: &ModelCost{}}).validate(); err != nil {
+		t.Fatalf("valid settings: %v", err)
+	}
+}
+
+func TestRoutesAndSidecarAcceptAdvertisedAlias(t *testing.T) {
+	doc := Document{Version: SchemaVersion, Providers: map[string]Provider{
+		"p": {Wire: WireOpenAIChat, BaseURL: "http://up", Models: []string{"vendor/m-free"}, ModelSettings: map[string]ModelSettings{"vendor/m-free": {Alias: "m", ImageInput: func() *bool { b := true; return &b }()}}},
+	}}
+	doc.Routes = map[string]string{"fast": "p/m"}
+	doc.Combos = map[string]Combo{"c": {Strategy: ComboFailover, Targets: []Target{{Provider: "p", Model: "m"}}}}
+	doc.VisionSidecar = VisionSidecarSettings{Enabled: true, Target: "p/m"}
+	if err := doc.validate(); err != nil {
+		t.Fatalf("alias targets rejected: %v", err)
+	}
+}
+
+func TestManualCostKeepsCatalogLongContext(t *testing.T) {
+	doc := Document{Version: SchemaVersion, Providers: map[string]Provider{"p": {Wire: WireOpenAIChat, BaseURL: "http://up", Models: []string{"claude-sonnet-4-5"}}}}
+	base := doc.ResolveCostFallback("claude-sonnet-4-5").Cost
+	if base == nil || base.LongContext == nil {
+		t.Skip("catalog has no long-context tier for this model")
+	}
+	p := doc.Providers["p"]
+	p.ModelSettings = map[string]ModelSettings{"claude-sonnet-4-5": {Cost: &ModelCost{Input: 1, Output: 2}}}
+	doc.Providers["p"] = p
+	got := doc.ResolveCostSource("p", "claude-sonnet-4-5")
+	if got.Source != "manual" || got.Cost.Input != 1 || got.Cost.LongContext == nil {
+		t.Fatalf("cost = %+v", got)
 	}
 }

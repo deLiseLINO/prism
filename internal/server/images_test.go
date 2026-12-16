@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/deLiseLINO/prism/internal/catalog"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -407,5 +408,70 @@ func TestImageEditsRejectsBeforeUpstream(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("upstream calls = %d, want none", calls.Load())
+	}
+}
+
+func TestModelsExposeAliasWithUpstreamFacts(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	defer upstream.Close()
+	h := newImageServer(t, upstream)
+	doc := imageDoc(upstream.URL)
+	gw := doc.Providers["gw"]
+	gw.Models = append(gw.Models, "vendor/chat-b-free")
+	gw.ModelSettings = map[string]config.ModelSettings{
+		"vendor/chat-b-free": {Alias: "chat-b", ContextWindow: 123000, MaxOutput: 7000, ImageInput: boolPtr(true), Cost: &config.ModelCost{Input: 2, Output: 8, CacheRead: 0.5}},
+		"img-model-a":        {Alias: "img-a"},
+	}
+	doc.Providers["gw"] = gw
+	if _, err := h.cfg.Update(doc, h.cfg.Get().Generation); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var list modelsWire
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]modelWire{}
+	for _, row := range list.Data {
+		byID[row.ID] = row
+	}
+	row, ok := byID["claude-gw--chat-b"]
+	if !ok {
+		t.Fatalf("aliased row missing: %s", rec.Body.String())
+	}
+	if _, raw := byID["claude-gw--vendor/chat-b-free"]; raw {
+		t.Fatalf("stored id still listed: %s", rec.Body.String())
+	}
+	if row.ContextLength != 123000 || row.MaxOutputTokens != 7000 || row.Capabilities == nil || row.Capabilities.SupportsVision == nil || !*row.Capabilities.SupportsVision {
+		t.Fatalf("aliased row facts = %+v", row)
+	}
+	if row.Metadata == nil || row.Metadata.DisplayName != "gw/chat-b" {
+		t.Fatalf("display name = %+v", row.Metadata)
+	}
+	if p := row.Pricing; p == nil || p.Prompt != "0.000002" || p.Completion != "0.000008" || p.InputCacheRead != "0.0000005" || p.InputCacheWrite != "0" {
+		t.Fatalf("pricing = %+v", row.Pricing)
+	}
+	img, ok := byID["gw/img-a"]
+	if !ok {
+		t.Fatalf("aliased image model missing: %s", rec.Body.String())
+	}
+	if img.Pricing != nil || img.ContextLength != 0 || img.Metadata != nil {
+		t.Fatalf("image row carries chat facts: %+v", img)
+	}
+	if _, ok := byID["gw/img-model-a"]; ok {
+		t.Fatalf("stored image id still listed: %s", rec.Body.String())
+	}
+}
+
+func TestPricingWireHasNoFloatNoise(t *testing.T) {
+	p := pricingWire(&catalog.Cost{Input: 0.1, Output: 2.5, CacheRead: 0.3}, true)
+	if p.Prompt != "0.0000001" || p.Completion != "0.0000025" || p.InputCacheRead != "0.0000003" || p.InputCacheWrite != "0" {
+		t.Fatalf("pricing = %+v", p)
+	}
+	if p := pricingWire(&catalog.Cost{Input: 1500000}, false); p.Prompt != "1.5" || p.InputCacheRead != "" {
+		t.Fatalf("pricing = %+v", p)
 	}
 }
