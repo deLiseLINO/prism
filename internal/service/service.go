@@ -16,7 +16,9 @@ import (
 const (
 	DefaultListen = "127.0.0.1:10200"
 	pollInterval  = 50 * time.Millisecond
-	pollTries     = 100
+	// The desktop app kills a service command after 20 s, so a start waits
+	// up to 15 s for the daemon to answer.
+	pollTries = 300
 )
 
 type Daemon struct {

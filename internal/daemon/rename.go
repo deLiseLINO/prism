@@ -58,8 +58,7 @@ func (e *daemonEnv) dropProvider(id string) {
 	e.reposMu.Unlock()
 	delete(e.flows, providerID)
 	delete(e.wires, providerID)
-	delete(e.lastDiscover, providerID)
-	delete(e.discoverFailed, providerID)
+	e.discovery.forget(id)
 	if e.creds.publication != nil {
 		e.creds.publication.mu.Lock()
 		delete(e.creds.publication.refs, id)

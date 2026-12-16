@@ -32,6 +32,7 @@ const (
 	discoverEvery      = time.Hour
 	discoverRetryAfter = 5 * time.Minute
 	discoverTimeout    = 15 * time.Second
+	discoverWorkers    = 8
 )
 
 type daemonEnv struct {
@@ -48,8 +49,7 @@ type daemonEnv struct {
 	flows          map[account.ProviderID]auth.Flow
 	refresher      *auth.Refresher
 	wires          map[account.ProviderID]config.Wire
-	lastDiscover   map[account.ProviderID]time.Time
-	discoverFailed map[account.ProviderID]bool
+	discovery      *discoveryLedger
 	// refreshModels adds the models a provider lists to its config and
 	// returns how many it added.
 	refreshModels func(ctx context.Context, id string) (int, error)
@@ -74,8 +74,7 @@ func newDaemonEnv(credentialPath string, cfg *config.Manager, pool auth.PoolRegi
 		repos:          map[account.ProviderID]*account.Repository{},
 		flows:          map[account.ProviderID]auth.Flow{},
 		wires:          map[account.ProviderID]config.Wire{},
-		lastDiscover:   map[account.ProviderID]time.Time{},
-		discoverFailed: map[account.ProviderID]bool{},
+		discovery:      newDiscoveryLedger(""),
 		now:            time.Now,
 	}
 }
@@ -297,7 +296,16 @@ func (r clineAuthRunner) Run(ctx context.Context, req provider.RunRequest, sink 
 	return r.inner.Run(ctx, req, sink)
 }
 
+// reconcileOnce runs a local pass and then lists the models of every
+// provider it found due, waiting for the listings.
 func (e *daemonEnv) reconcileOnce(ctx context.Context) {
+	e.discover(ctx, e.reconcileLocal(ctx))
+}
+
+// reconcileLocal builds, swaps and publishes providers from the config. It
+// touches only local state, so it stays fast however many upstreams are
+// slow or down, and returns the providers whose model listing is due.
+func (e *daemonEnv) reconcileLocal(ctx context.Context) []string {
 	e.renameMu.Lock()
 	defer e.renameMu.Unlock()
 	snap := e.cfg.Get()
@@ -307,6 +315,7 @@ func (e *daemonEnv) reconcileOnce(ctx context.Context) {
 			log.Printf("prism: reconcile codex catalog: %v", err)
 		}
 	}
+	var due []string
 	for _, id := range slices.Sorted(maps.Keys(snap.Config.Providers)) {
 		if blocked[id] != nil {
 			continue
@@ -339,17 +348,22 @@ func (e *daemonEnv) reconcileOnce(ctx context.Context) {
 				log.Printf("prism: provider %s credential publication: %v", id, err)
 				continue
 			}
-			e.syncCustomProvider(ctx, id, p)
+			if e.syncCustomProvider(ctx, id, p) {
+				due = append(due, id)
+			}
 		}
 	}
+	return due
 }
 
-func (e *daemonEnv) syncCustomProvider(ctx context.Context, id string, p config.Provider) {
+// syncCustomProvider backfills the key ref of provider id and reports
+// whether its model listing is due.
+func (e *daemonEnv) syncCustomProvider(ctx context.Context, id string, p config.Provider) bool {
 	pid := account.ProviderID(id)
 	snap := e.cfg.Get()
 	current, ok := snap.Config.Providers[id]
 	if !ok {
-		return
+		return false
 	}
 	doc := snap.Config
 	if current.APIKeyRef == "" && e.storedKey(ctx, pid, current.APIKeyRef) != "" {
@@ -357,39 +371,59 @@ func (e *daemonEnv) syncCustomProvider(ctx context.Context, id string, p config.
 		doc.Providers[id] = current
 	}
 	e.saveDoc(id, p, doc, snap.Generation)
-	if current.DiscoveryEnabled() && e.refreshModels != nil {
-		e.discoverModels(ctx, id)
-	}
+	return current.DiscoveryEnabled() && e.refreshModels != nil && e.discovery.claim(id, current.BaseURL, len(current.Models) == 0, e.now())
 }
 
-// discoverModels lists the provider's models once an hour, or five minutes
-// after a failed listing. A provider that does not list its models keeps
-// the ones set by hand; its failure is logged once until a listing works.
-func (e *daemonEnv) discoverModels(ctx context.Context, id string) {
-	pid := account.ProviderID(id)
-	wait := discoverEvery
-	if e.discoverFailed[pid] {
-		wait = discoverRetryAfter
-	}
-	if last, ok := e.lastDiscover[pid]; ok && e.now().Sub(last) < wait {
+// discover lists the models of providers ids, discoverWorkers at a time,
+// and returns once every listing finished or ctx ended.
+func (e *daemonEnv) discover(ctx context.Context, ids []string) {
+	if len(ids) == 0 {
 		return
 	}
-	e.lastDiscover[pid] = e.now()
+	sem := make(chan struct{}, discoverWorkers)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			for _, rest := range ids[i:] {
+				e.discovery.release(rest)
+			}
+			wg.Wait()
+			return
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			e.discoverModels(ctx, id)
+		}()
+	}
+	wg.Wait()
+}
+
+// discoverModels lists the models of a provider claimed as due. A provider
+// that does not list its models keeps the ones set by hand; its failure is
+// logged once until a listing works.
+func (e *daemonEnv) discoverModels(ctx context.Context, id string) {
 	listCtx, cancel := context.WithTimeout(ctx, discoverTimeout)
 	defer cancel()
 	added, err := e.refreshModels(listCtx, id)
-	if errors.Is(err, config.ErrStaleGeneration) {
-		delete(e.lastDiscover, pid)
+	if errors.Is(err, config.ErrStaleGeneration) || ctx.Err() != nil {
+		e.discovery.release(id)
+		return
+	}
+	if _, ok := e.cfg.Get().Config.Providers[id]; !ok {
+		e.discovery.forget(id)
 		return
 	}
 	if err != nil {
-		if !e.discoverFailed[pid] {
+		if e.discovery.finish(id, false) {
 			log.Printf("prism: discover models for %s: %v; models set by hand stay, retrying every %s", id, err, discoverRetryAfter)
 		}
-		e.discoverFailed[pid] = true
 		return
 	}
-	delete(e.discoverFailed, pid)
+	e.discovery.finish(id, true)
 	if added > 0 {
 		log.Printf("prism: provider %s models discovered (%d new)", id, added)
 	}
@@ -422,17 +456,25 @@ func (e *daemonEnv) storedKey(ctx context.Context, providerID account.ProviderID
 
 // loop reconciles on every config change, so a provider added through the
 // management API serves at once, and on a timer for state outside the config.
+// Model listings run beside the loop, so a slow upstream never holds back
+// the next pass.
 func (e *daemonEnv) loop(ctx context.Context, changes <-chan struct{}) {
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
+	var listings sync.WaitGroup
+	defer listings.Wait()
+	pass := func() {
+		due := e.reconcileLocal(ctx)
+		listings.Go(func() { e.discover(ctx, due) })
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-changes:
-			e.reconcileOnce(ctx)
+			pass()
 		case <-ticker.C:
-			e.reconcileOnce(ctx)
+			pass()
 		}
 	}
 }

@@ -621,8 +621,7 @@ func (s *Server) syncModels(ctx context.Context, snap config.Snapshot, id string
 // is written when the listing changes nothing. It returns how many models
 // the provider gained.
 func (s *Server) RefreshModels(ctx context.Context, id string) (int, error) {
-	snap := s.cfg.Get()
-	p, exists := snap.Config.Providers[id]
+	p, exists := s.cfg.Get().Config.Providers[id]
 	if !exists {
 		return 0, nil
 	}
@@ -630,6 +629,29 @@ func (s *Server) RefreshModels(ctx context.Context, id string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Listings of other providers land while this one is read, so the merge
+	// starts over on a newer config instead of throwing the listing away.
+	for range refreshMergeTries - 1 {
+		added, err := s.mergeRefresh(id, p.BaseURL, listing)
+		if !errors.Is(err, config.ErrStaleGeneration) {
+			return added, err
+		}
+	}
+	return s.mergeRefresh(id, p.BaseURL, listing)
+}
+
+const refreshMergeTries = 3
+
+// mergeRefresh lays listing over the current config of provider id. A
+// provider removed or pointed elsewhere since the listing keeps its config.
+func (s *Server) mergeRefresh(id, baseURL string, fetched ModelListing) (int, error) {
+	snap := s.cfg.Get()
+	p, exists := snap.Config.Providers[id]
+	if !exists || p.BaseURL != baseURL {
+		return 0, nil
+	}
+	listing := fetched
+	listing.Models = slices.Clone(fetched.Models)
 	for _, model := range p.SyncedModels {
 		if !slices.ContainsFunc(listing.Models, func(row ListedModel) bool { return row.ID == model }) {
 			facts := p.Discovered[model]
