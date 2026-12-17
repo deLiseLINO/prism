@@ -214,12 +214,15 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 			}
 			efforts := effortsFor(model, ompThinkingEfforts)
 			if rung := defaultEffort(efforts, model.DefaultReasoningEffort); rung != "" {
-				// omp's schema wants effort steering as a thinking block; the
-				// daemon forwards every chat-honored rung, so the ladder is honest.
+				mode := "effort"
+				if model.API == "anthropic-messages" {
+					// Send the named level to Prism before any upstream budget conversion.
+					mode = "anthropic-adaptive"
+				}
 				lines = append(lines,
 					fields+"reasoning: true",
 					fields+"thinking:",
-					fields+pad+"mode: effort",
+					fields+pad+"mode: "+mode,
 					fields+pad+"efforts:",
 				)
 				for _, effort := range efforts {

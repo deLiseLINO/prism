@@ -5,6 +5,14 @@ import (
 	"testing"
 )
 
+func TestOmpMessagesSendsNamedEfforts(t *testing.T) {
+	m := Model{ID: "gateway/example", API: "anthropic-messages", ReasoningEfforts: []string{"high", "max"}}
+	got := RenderProviderLeaf("prism", NewOmpSpec(testPort, []Model{m}), 2)
+	if !strings.Contains(got, "mode: anthropic-adaptive") || !strings.Contains(got, "- max") {
+		t.Fatal(got)
+	}
+}
+
 func TestYamlLeafWritesCost(t *testing.T) {
 	models := []Model{
 		{ID: "codex/model-alpha", Name: "codex/model-alpha", ContextWindow: 1050000, MaxOutputTokens: 128000, ReasoningEfforts: []string{"low"},

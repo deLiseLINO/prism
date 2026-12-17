@@ -186,7 +186,7 @@ func (r *Runner) buildRequest(req provider.RunRequest) (*outbound, error) {
 	if req.Target.AutoPromptCache {
 		request = promptcache.Place(request)
 	}
-	out, err := r.render(request, req.Target.MaxOutputTokens, true)
+	out, err := r.render(request, &req.Target, true)
 	if err != nil {
 		return nil, err
 	}

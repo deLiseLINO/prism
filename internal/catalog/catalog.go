@@ -21,11 +21,17 @@ const Endpoint = "https://models.dev/api.json"
 
 const cacheName = "model-catalog.json"
 
+type Budget struct {
+	Min int `json:"min,omitempty"`
+	Max int `json:"max,omitempty"`
+}
+
 type Facts struct {
 	ContextWindow int      `json:"contextWindow,omitempty"`
 	MaxOutput     int      `json:"maxOutput,omitempty"`
 	Image         *bool    `json:"image,omitempty"`
 	Efforts       []string `json:"efforts,omitempty"`
+	Budget        *Budget  `json:"budget,omitempty"`
 	// Cost is the list price; nil when the catalog does not agree on one.
 	Cost *Cost `json:"cost,omitempty"`
 }
@@ -51,11 +57,15 @@ type LongContext struct {
 }
 
 func (f Facts) empty() bool {
-	return f.ContextWindow == 0 && f.MaxOutput == 0 && f.Image == nil && len(f.Efforts) == 0 && f.Cost == nil
+	return f.ContextWindow == 0 && f.MaxOutput == 0 && f.Image == nil && len(f.Efforts) == 0 && f.Budget == nil && f.Cost == nil
 }
 
 func (f Facts) clone() Facts {
 	f.Efforts = slices.Clone(f.Efforts)
+	if f.Budget != nil {
+		b := *f.Budget
+		f.Budget = &b
+	}
 	if f.Cost != nil {
 		c := *f.Cost
 		if c.LongContext != nil {
@@ -235,6 +245,7 @@ type providerSlot struct {
 	output      fieldVote[int]
 	image       fieldVote[bool]
 	efforts     fieldVote[string]
+	budget      fieldVote[Budget]
 	price       fieldVote[pricePair]
 	cacheRead   fieldVote[float64]
 	cacheWrite  fieldVote[float64]
@@ -265,6 +276,7 @@ type vote struct {
 	outputs map[int]int
 	images  map[bool]int
 	efforts map[string]int
+	budgets map[Budget]int
 	prices  map[pricePair]int
 	reads   map[pricePair]map[float64]int
 	writes  map[pricePair]map[float64]int
@@ -319,6 +331,9 @@ func (v *vote) add(row Facts) {
 	if len(row.Efforts) > 0 {
 		tally(&v.efforts, strings.Join(row.Efforts, ","))
 	}
+	if row.Budget != nil {
+		tally(&v.budgets, *row.Budget)
+	}
 }
 
 func majority[K comparable](counts map[K]int) (K, bool) {
@@ -352,6 +367,9 @@ func (v vote) facts() Facts {
 	}
 	if key, ok := majority(v.efforts); ok {
 		out.Efforts = strings.Split(key, ",")
+	}
+	if b, ok := majority(v.budgets); ok {
+		out.Budget = &b
 	}
 	if pair, ok := majority(v.prices); ok {
 		cost := &Cost{Input: pair.input, Output: pair.output}
@@ -403,6 +421,9 @@ func Parse(body []byte) (map[string]Facts, error) {
 					slot.image.add(*row.facts.Image, true)
 				}
 				slot.efforts.add(strings.Join(row.facts.Efforts, ","), len(row.facts.Efforts) > 0)
+				if row.facts.Budget != nil {
+					slot.budget.add(*row.facts.Budget, true)
+				}
 				slot.price.add(row.price.pair, row.price.pairOK)
 				slot.cacheRead.add(row.price.read, row.price.pairOK && row.price.readOK)
 				slot.cacheWrite.add(row.price.write, row.price.pairOK && row.price.writeOK)
@@ -422,6 +443,9 @@ func Parse(body []byte) (map[string]Facts, error) {
 			}
 			if key, ok := slot.efforts.decided(); ok {
 				ballot.Efforts = strings.Split(key, ",")
+			}
+			if b, ok := slot.budget.decided(); ok {
+				ballot.Budget = &b
 			}
 			var price priceBallot
 			price.pair, price.pairOK = slot.price.decided()
@@ -482,43 +506,44 @@ func parseModel(key string, raw json.RawMessage) (parsedModel, bool) {
 	if id == "" {
 		return parsedModel{}, false
 	}
+	efforts, budget := reasoningOptions(row.ReasoningOptions)
 	return parsedModel{id: id, facts: Facts{
 		ContextWindow: windowVote(row.Limit.Context),
 		MaxOutput:     windowVote(row.Limit.Output),
 		Image:         imageVote(row.Modalities.Input),
-		Efforts:       effortVote(row.ReasoningOptions),
+		Efforts:       efforts, Budget: budget,
 	}, price: priceVote(row.Cost)}, true
 }
 
 var effortRungs = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
-func effortVote(raw json.RawMessage) []string {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
+func reasoningOptions(raw json.RawMessage) ([]string, *Budget) {
 	var options []struct {
-		Type   string   `json:"type"`
-		Values []string `json:"values"`
+		Type     string   `json:"type"`
+		Values   []string `json:"values"`
+		Min, Max json.RawMessage
 	}
-	if err := json.Unmarshal(raw, &options); err != nil {
-		return nil
+	if len(raw) == 0 || json.Unmarshal(raw, &options) != nil {
+		return nil, nil
 	}
+	var efforts []string
+	var budget *Budget
 	for _, option := range options {
-		if option.Type != "effort" {
-			continue
-		}
-		var out []string
-		for _, rung := range effortRungs {
-			for _, value := range option.Values {
-				if value == rung {
-					out = append(out, rung)
-					break
+		switch option.Type {
+		case "effort":
+			for _, rung := range effortRungs {
+				if slices.Contains(option.Values, rung) && !slices.Contains(efforts, rung) {
+					efforts = append(efforts, rung)
 				}
 			}
+		case "budget_tokens":
+			lo, hi := windowVote(option.Min), windowVote(option.Max)
+			if hi == 0 || hi >= lo {
+				budget = &Budget{Min: lo, Max: hi}
+			}
 		}
-		return out
 	}
-	return nil
+	return efforts, budget
 }
 
 func windowVote(raw json.RawMessage) int {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/catalog"
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
 )
@@ -444,6 +445,46 @@ func TestEffortOffOmitsThinking(t *testing.T) {
 	body := decodeBody(t, out.body)
 	if _, ok := body["thinking"]; ok {
 		t.Fatalf("thinking emitted for effort off: %v", body["thinking"])
+	}
+}
+
+func TestCatalogThinking(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, options string
+		effort               canon.ReasoningEffort
+		want                 string
+		tokens               int
+	}{
+		{"named", "gpt-6.3-astra", `[{"type":"effort","values":["high","xhigh","max"]}]`, canon.EffortMax, "max", 0},
+		{"both", "example", `[{"type":"budget_tokens","min":1024},{"type":"effort","values":["xhigh"]}]`, canon.EffortXHigh, "xhigh", 0},
+		{"minimum", "example", `[{"type":"budget_tokens","min":6000}]`, canon.EffortLow, "", 6000},
+		{"maximum", "example", `[{"type":"budget_tokens","max":12000}]`, canon.EffortMax, "", 12000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := catalog.Parse([]byte(`{"p":{"models":{"` + tc.model + `":{"reasoning_options":` + tc.options + `}}}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts := rows[tc.model]
+			req := baseRequest()
+			req.Model = canon.ModelID(tc.model)
+			req.Sampling.Temperature, req.Sampling.TopP = nil, nil
+			req.Reasoning.Effort = tc.effort
+			out, err := New(Options{}).buildRequest(provider.RunRequest{Request: req, Target: provider.Target{NamedEffort: len(facts.Efforts) > 0, ThinkingBudget: facts.Budget}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := decodeBody(t, out.body)
+			thinking, _ := body["thinking"].(map[string]any)
+			output, _ := body["output_config"].(map[string]any)
+			if tc.want != "" {
+				if thinking["type"] != "adaptive" || output["effort"] != tc.want || thinking["budget_tokens"] != nil {
+					t.Fatal(body)
+				}
+			} else if thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(tc.tokens) || output["effort"] != nil {
+				t.Fatal(body)
+			}
+		})
 	}
 }
 

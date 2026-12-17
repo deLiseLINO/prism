@@ -681,7 +681,7 @@ func (r *Runner) CountTokens(ctx context.Context, req provider.CountTokensReques
 		Instructions: req.Instructions,
 		Input:        req.Input,
 		Tools:        req.Tools,
-	}, req.Target.MaxOutputTokens, false)
+	}, &req.Target, false)
 	if err != nil {
 		return provider.TokenCount{}, buildFailure(err)
 	}

@@ -137,7 +137,7 @@ func enabledTarget(d config.Document, providerID, model string) (provider.Target
 	if !p.IsEnabled() || slices.Contains(p.DisabledModels, model) {
 		return provider.Target{}, config.ErrInvalidTarget
 	}
-	return provider.Target{
+	target := provider.Target{
 		Provider:         account.ProviderID(providerID),
 		Wire:             wireFor(d.ResolveWire(providerID, model)),
 		BaseURL:          p.BaseURL,
@@ -150,7 +150,11 @@ func enabledTarget(d config.Document, providerID, model string) (provider.Target
 		Policy:           selectionPolicy(p.Pool),
 		Wait:             waitPolicy(p.Wait),
 		AutoPromptCache:  d.ResolveAutoPromptCache(providerID),
-	}, nil
+	}
+	if target.Wire == provider.WireMessages {
+		target.NamedEffort, target.ThinkingBudget = d.MessagesThinking(model)
+	}
+	return target, nil
 }
 
 func waitPolicy(w *config.WaitSettings) provider.WaitPolicy {
