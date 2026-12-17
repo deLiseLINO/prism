@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/provider"
 )
 
 func TestMaxTokensDefaultsToModelOutputLimit(t *testing.T) {
@@ -21,7 +22,7 @@ func TestMaxTokensDefaultsToModelOutputLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := baseRequest()
 			req.MaxOutputTokens = tc.client
-			wr, err := New(Options{}).buildWireRequest(req, tc.limit, true)
+			wr, err := New(Options{}).buildWireRequest(req, &provider.Target{MaxOutputTokens: tc.limit}, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,7 +51,7 @@ func TestThinkingKeepsClientMaxTokens(t *testing.T) {
 			req.MaxOutputTokens = tc.client
 			req.Reasoning = canon.ReasoningConfig{Effort: canon.EffortHigh}
 			req.Sampling.Temperature, req.Sampling.TopP = nil, nil
-			wr, err := New(Options{}).buildWireRequest(req, tc.limit, true)
+			wr, err := New(Options{}).buildWireRequest(req, &provider.Target{MaxOutputTokens: tc.limit}, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +80,7 @@ func TestThinkingBudgetStaysBelowMaxTokens(t *testing.T) {
 			req.MaxOutputTokens = 0
 			req.Reasoning = canon.ReasoningConfig{Effort: tc.effort}
 			req.Sampling.Temperature, req.Sampling.TopP = nil, nil
-			wr, err := New(Options{}).buildWireRequest(req, tc.limit, true)
+			wr, err := New(Options{}).buildWireRequest(req, &provider.Target{MaxOutputTokens: tc.limit}, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +95,7 @@ func TestThinkingRejectedWhenLimitLeavesNoBudget(t *testing.T) {
 	req := baseRequest()
 	req.Reasoning = canon.ReasoningConfig{Effort: canon.EffortHigh}
 	req.Sampling.Temperature, req.Sampling.TopP = nil, nil
-	if _, err := New(Options{}).buildWireRequest(req, 8192, true); err == nil {
+	if _, err := New(Options{}).buildWireRequest(req, &provider.Target{MaxOutputTokens: 8192}, true); err == nil {
 		t.Fatal("accepted thinking with no room under max_tokens")
 	}
 }

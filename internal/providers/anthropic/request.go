@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
@@ -198,8 +199,8 @@ func modelFamily(model canon.ModelID) string {
 	return parseModelVersion(model).family
 }
 
-func (r *Runner) render(request canon.Request, outputLimit int, streaming bool) (*outbound, error) {
-	wr, err := r.buildWireRequest(request, outputLimit, streaming)
+func (r *Runner) render(request canon.Request, target *provider.Target, streaming bool) (*outbound, error) {
+	wr, err := r.buildWireRequest(request, target, streaming)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +211,8 @@ func (r *Runner) render(request canon.Request, outputLimit int, streaming bool) 
 	return &outbound{body: body}, nil
 }
 
-func (r *Runner) buildWireRequest(request canon.Request, outputLimit int, streaming bool) (*wireRequest, error) {
+func (r *Runner) buildWireRequest(request canon.Request, target *provider.Target, streaming bool) (*wireRequest, error) {
+	outputLimit := target.MaxOutputTokens
 	if request.Text.Verbosity != 0 && request.Text.Verbosity != canon.VerbosityDefault {
 		return nil, errors.New("anthropic: text verbosity is not representable on this wire")
 	}
@@ -316,8 +318,9 @@ func (r *Runner) buildWireRequest(request canon.Request, outputLimit int, stream
 		}
 		return wr, nil
 	}
+	adaptive := target.NamedEffort || (target.ThinkingBudget == nil && usesAdaptiveThinking(request.Model))
 	thinkingOn := request.Reasoning.Effort != 0 && request.Reasoning.Effort != canon.EffortOff
-	if !thinkingOn && request.Reasoning.Effort == 0 && request.Reasoning.Summary != 0 && usesAdaptiveThinking(request.Model) {
+	if !thinkingOn && request.Reasoning.Effort == 0 && request.Reasoning.Summary != 0 && adaptive {
 		thinkingOn = true
 	}
 	if thinkingOn && !forcesToolUse(choice) {
@@ -328,7 +331,7 @@ func (r *Runner) buildWireRequest(request canon.Request, outputLimit int, stream
 		if request.Reasoning.Summary != canon.SummaryNone && supportsThinkingDisplay(request.Model) {
 			display = "summarized"
 		}
-		if usesAdaptiveThinking(request.Model) {
+		if adaptive {
 			wr.Thinking = &wireThinking{Type: "adaptive", Display: display}
 			if request.Reasoning.Effort != 0 {
 				if wr.OutputConfig == nil {
@@ -344,13 +347,21 @@ func (r *Runner) buildWireRequest(request canon.Request, outputLimit int, stream
 		if !ok {
 			return nil, fmt.Errorf("anthropic: no thinking budget for model %q effort %d", request.Model, request.Reasoning.Effort)
 		}
+		minimum := minThinkingBudget
+		if bounds := target.ThinkingBudget; bounds != nil {
+			minimum = max(minimum, bounds.Min)
+			budget = max(budget, minimum)
+			if bounds.Max > 0 {
+				budget = min(budget, bounds.Max)
+			}
+		}
 		// Only a value prism raises is capped; the client's own limit stands.
 		if floor := min(budget+thinkingHeadroom, outputLimit); maxTokens < floor {
 			maxTokens = floor
 		}
 		budget = min(budget, maxTokens-thinkingHeadroom)
-		if budget < minThinkingBudget {
-			return nil, fmt.Errorf("anthropic: thinking budget %d below minimum %d for max_tokens %d", budget, minThinkingBudget, maxTokens)
+		if budget < minimum {
+			return nil, fmt.Errorf("anthropic: thinking budget %d below minimum %d for max_tokens %d", budget, minimum, maxTokens)
 		}
 		wr.Thinking = &wireThinking{Type: "enabled", BudgetTokens: budget, Display: display}
 		wr.MaxTokens = maxTokens

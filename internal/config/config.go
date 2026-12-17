@@ -331,6 +331,11 @@ func (d Document) catalogFacts(model string) catalog.Facts {
 	return d.catalog.Lookup(model)
 }
 
+func (d Document) MessagesThinking(model string) (bool, *catalog.Budget) {
+	facts := d.catalogFacts(model)
+	return len(facts.Efforts) > 0, facts.Budget
+}
+
 // CostSource is a model's list price and where it came from: "manual"
 // (modelSettings), "catalog", or "none" with a nil Cost.
 type CostSource struct {

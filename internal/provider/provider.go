@@ -10,6 +10,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/catalog"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/quota"
 )
@@ -34,6 +35,8 @@ type Target struct {
 	Model            canon.ModelID
 	ImageInput       bool
 	MaxOutputTokens  int
+	NamedEffort      bool
+	ThinkingBudget   *catalog.Budget
 	Timeout          time.Duration
 	Policy           account.SelectionPolicy
 	Wait             WaitPolicy
