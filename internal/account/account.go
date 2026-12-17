@@ -353,10 +353,20 @@ func (p *pool) AdvanceGeneration(id AccountID, gen CredentialGeneration) error {
 }
 
 func (p *pool) PublishCredential(id AccountID, gen CredentialGeneration, changed bool) error {
+	return p.publishCredential(id, gen, changed, false)
+}
+
+// A custom provider starts a new generation sequence after it drops its key.
+// The config lock orders these changes. Login replicas must still reject older generations.
+func (p *pool) PublishCustomCredential(id AccountID, gen CredentialGeneration, changed bool) error {
+	return p.publishCredential(id, gen, changed, true)
+}
+
+func (p *pool) publishCredential(id AccountID, gen CredentialGeneration, changed, allowReset bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	a := p.accounts[id]
-	if a == nil || gen < a.CredGen {
+	if a == nil || (!allowReset && gen < a.CredGen) {
 		return nil
 	}
 	next := *a
