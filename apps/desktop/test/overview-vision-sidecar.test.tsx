@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
-import { ModelSelect, eligibleSidecarModels } from '../renderer/src/views/OverviewView'
+import { ModelSelect, OverviewView, eligibleSidecarModels } from '../renderer/src/views/OverviewView'
+import { api, ApiError } from '../renderer/src/api'
 
 let container: HTMLDivElement | null = null
 let root: Root | null = null
@@ -18,9 +19,22 @@ afterEach(() => {
   act(() => {
     root?.unmount()
   })
+  vi.restoreAllMocks()
   container?.remove()
   container = null
   root = null
+})
+
+it('keeps a newer context window when the same setting changed twice', async () => {
+  const initial = { generation: 1, contextWindow: 32000, providers: [], visionSidecar: {} }
+  vi.spyOn(api, 'providers').mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, generation: 2, contextWindow: 128000 })
+  const update = vi.spyOn(api, 'contextWindow').mockRejectedValue(new ApiError(409, 'stale_generation', 'changed'))
+  await act(async () => root?.render(<OverviewView daemon={null} daemonUnreachable={false} />))
+  const preset = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === '400k')
+  await act(async () => preset?.click())
+  expect(update).toHaveBeenCalledTimes(1)
+  expect(container?.textContent).toContain('Default context window changed elsewhere')
+  expect(container?.querySelector('[aria-pressed=true]')?.textContent).toBe('128k')
 })
 
 function renderSelect(props: {

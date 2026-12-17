@@ -5,6 +5,7 @@ import { Metric, PageHeader, Section, SettingRow, StatusChip } from '../componen
 import { navigateTo } from '../routing'
 import { useAsync, useTask, describeError, type UseAsyncResult } from '../useAsync'
 import { api } from '../api'
+import { mergeField, saveConfig } from '../configEdits'
 import { useExperimentalFlags } from '../experimental'
 
 const CONTEXT_PRESETS: readonly { readonly value: number; readonly label: string }[] = [
@@ -236,10 +237,13 @@ function VisionSidecarRows({
     const ready = providers.state.kind === 'ready' ? providers.state.value : null
     if (ready === null) return
     await task.run(() =>
-      api.visionSidecar({
-        enabled,
-        ...(target === '' ? {} : { target }),
-        expectedGeneration: ready.generation,
+      saveConfig(ready, api.providers, (latest) => {
+        const next = mergeField('Vision model', ready.visionSidecar.target ?? '', latest.visionSidecar.target ?? '', target)
+        return api.visionSidecar({
+          enabled: mergeField('Image descriptions', !!ready.visionSidecar.enabled, !!latest.visionSidecar.enabled, enabled),
+          ...(next === '' ? {} : { target: next }),
+          expectedGeneration: latest.generation,
+        })
       }),
     )
     providers.refresh()
@@ -320,10 +324,10 @@ function ContextWindowRows({
     const ready = providers.state.kind === 'ready' ? providers.state.value : null
     if (ready === null) return
     await task.run(() =>
-      api.contextWindow({
-        contextWindow: value,
-        expectedGeneration: ready.generation,
-      }),
+      saveConfig(ready, api.providers, (latest) => api.contextWindow({
+        contextWindow: mergeField('Default context window', ready.contextWindow, latest.contextWindow, value),
+        expectedGeneration: latest.generation,
+      })),
     )
     providers.refresh()
   }

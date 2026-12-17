@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
-  PoolSettingsView,
   ProviderView,
   ProvidersView,
   QuotaView,
@@ -10,7 +9,8 @@ import type {
 import { AsyncBoundary, Button, Confirm, Empty, SearchInput } from '../components/Ui'
 import { Metric, PageHeader, Section, Toolbar, ToolbarSpacer } from '../components/Patterns'
 import { useAsync, useTask, describeError } from '../useAsync'
-import { api, type ProviderWrite } from '../api'
+import { api } from '../api'
+import { editProvider, mergeField } from '../configEdits'
 import { AddAccountModal } from '../components/AddAccountModal'
 
 const AUTO_REFRESH_BACKGROUND_MS = 300_000
@@ -160,27 +160,6 @@ function hasLiveQuota(row: UsageAccountView): boolean {
   return KNOWN_QUOTA_PROVIDERS[row.provider] === true
 }
 
-export function providerWriteFrom(
-  provider: ProviderView,
-  generation: number,
-  pool: PoolSettingsView,
-): ProviderWrite {
-  return {
-    id: provider.id,
-    wire: provider.wire,
-    ...(provider.baseURL === undefined ? {} : { baseURL: provider.baseURL }),
-    ...(provider.defaultModel === undefined ? {} : { defaultModel: provider.defaultModel }),
-    models: provider.models ?? [],
-    disabledModels: provider.disabledModels ?? [],
-    ...(provider.syncedModels === undefined ? {} : { syncedModels: provider.syncedModels }),
-    ...(provider.modelSettings === undefined ? {} : { modelSettings: provider.modelSettings }),
-    ...(provider.enabled === undefined ? {} : { enabled: provider.enabled }),
-    pool,
-    expectedGeneration: generation,
-  }
-}
-
-
 export function UsagePanel(): JSX.Element {
   const usage = useAsync<UsageView>(() => api.usage(), [])
   const [query, setQuery] = useState('')
@@ -312,18 +291,13 @@ export function UsagePanel(): JSX.Element {
 
   async function selectAccount(row: UsageAccountView): Promise<void> {
     const provider = providerById[row.provider]
-    if (provider === undefined) return
-    const pool: PoolSettingsView = {
-      accountsPath: provider.pool?.accountsPath ?? '',
-      pinnedAccount: row.account,
-    }
-    const result = await pinTask.run(() =>
-      api.replaceProvider(
-        provider.id,
-        providerWriteFrom(provider, providersReady?.generation ?? 0, pool),
-      ),
-    )
-    if (result === undefined) return
+    if (provider === undefined || providersReady === null) return
+    await pinTask.run(() => editProvider(provider, providersReady.generation, (current) => ({
+      pool: {
+        ...current.pool,
+        pinnedAccount: mergeField('Selected account', provider.pool?.pinnedAccount ?? '', current.pool?.pinnedAccount ?? '', row.account),
+      },
+    })))
     providers.refresh()
   }
 

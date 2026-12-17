@@ -116,6 +116,22 @@ describe('auto sync on an installed machine', () => {
     expect(after?.textContent).toContain('Auto sync off')
   })
 
+  it('retries auto sync against the local configuration after an unrelated edit', async () => {
+    hosts = [LOCAL, installed('edge')]
+    const toggle = vi.spyOn(api, 'localSetHostAutoSync')
+      .mockRejectedValueOnce(new ApiError(409, 'stale_generation', 'changed'))
+      .mockImplementation(async (id, body) => {
+        if (body.expectedGeneration !== 8) throw new Error('Old configuration')
+        hosts = [LOCAL, installed(id, { autoSync: body.enabled })]
+        return { generation: 9, host: hosts[1]! }
+      })
+    await mount()
+    vi.mocked(api.localProviders).mockResolvedValue({ generation: 8, providers: [], contextWindow: 0, visionSidecar: {} })
+    await act(async () => row('edge').querySelector<HTMLElement>('.mach-sync')?.click())
+    expect(toggle).toHaveBeenCalledTimes(2)
+    expect(row('edge').querySelector('.mach-sync')?.textContent).toContain('Auto sync off')
+  })
+
   it('shows a rejected toggle inline and keeps the previous value', async () => {
     hosts = [LOCAL, installed('edge')]
     vi.spyOn(api, 'localSetHostAutoSync').mockRejectedValue(new ApiError(409, 'stale_generation', 'config changed underneath'))

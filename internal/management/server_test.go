@@ -340,6 +340,35 @@ func TestProvidersListMasksCredentials(t *testing.T) {
 	}
 }
 
+func TestProviderCredentialRevision(t *testing.T) {
+	env := newEnv(t)
+	env.creds.store["edge"] = []byte(testSecret)
+	read := func(ref string) string {
+		t.Helper()
+		snap := env.cfg.Get()
+		snap.Config.Providers = map[string]config.Provider{
+			"edge": {Wire: config.WireAnthropicMessages, BaseURL: "https://edge.example", APIKeyRef: ref},
+		}
+		if _, err := env.cfg.Update(snap.Config, snap.Generation); err != nil {
+			t.Fatal(err)
+		}
+		rec := env.do(t, http.MethodGet, "/api/v1/providers", "")
+		if strings.Contains(rec.Body.String(), testSecret) || ref != "" && strings.Contains(rec.Body.String(), ref) {
+			t.Fatal("response exposes the key or its reference")
+		}
+		return decodeBody[ProvidersResponse](t, rec).Providers[0].Credential.Revision
+	}
+	legacy := read("")
+	if legacy == "" || read("edge:default") != legacy {
+		t.Fatal("normalizing the default reference must not look like a new key")
+	}
+	first := read("revision-one")
+	second := read("revision-two")
+	if first == legacy || first == "" || second == first || second == "" {
+		t.Fatal("the editor cannot distinguish replaced keys")
+	}
+}
+
 func TestProviderCreateWritesCredentialAndConfig(t *testing.T) {
 	env := newEnv(t)
 	body := fmt.Sprintf(`{"id":"codex","wire":"codex","credential":%q,"expectedGeneration":0}`, testSecret)

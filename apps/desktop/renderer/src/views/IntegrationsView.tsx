@@ -14,7 +14,8 @@ import { InstallCell } from '../components/InstallCell'
 import { useActiveHost } from '../ActiveHost'
 import { useExperimentalFlags } from '../experimental'
 import { bridge } from '../bridge'
-import { api, ApiError } from '../api'
+import { api } from '../api'
+import { saveConfig } from '../configEdits'
 import { useAsync, useTask, describeError } from '../useAsync'
 import type { UseTaskResult } from '../useAsync'
 
@@ -91,23 +92,16 @@ const stateTone: Record<RowState, 'ok' | 'warn' | 'danger' | 'muted'> = {
   conflict: 'warn',
 }
 
-// One attempt, then a single refresh-and-retry when the generation token went
-// stale. A retry that lands heals silently; a failure on either attempt
-// propagates so the card's refusal banner shows it.
 export async function setIntegrationEnabled(
   id: IntegrationId,
   next: boolean,
   expectedGeneration: number,
   notify: () => void,
 ): Promise<IntegrationToggleResponse> {
-  try {
-    return await api.integrationToggle(id, { enabled: next, expectedGeneration })
-  } catch (err) {
-    if (!(err instanceof ApiError) || err.code !== 'stale_generation') throw err
-  }
-  notify()
-  const fresh = await api.integrationsStatus()
-  return api.integrationToggle(id, { enabled: next, expectedGeneration: fresh.generation })
+  return saveConfig({ generation: expectedGeneration }, () => {
+    notify()
+    return api.integrationsStatus()
+  }, (latest) => api.integrationToggle(id, { enabled: next, expectedGeneration: latest.generation }))
 }
 
 interface IntegrationCardProps {

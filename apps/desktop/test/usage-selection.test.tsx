@@ -17,6 +17,7 @@ let element: HTMLDivElement
 let accounts: UsageAccountView[]
 let providers: ProviderView[]
 let calls: ManagementCall[]
+let generation: number
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -25,6 +26,7 @@ beforeEach(() => {
   root = createRoot(element)
   accounts = [row('codex:a')]
   providers = [provider('codex')]
+  generation = 1
   calls = []
   Object.defineProperty(window, 'prism', {
     configurable: true,
@@ -33,13 +35,16 @@ beforeEach(() => {
       if (request.method === 'PUT') {
         const body = request.body
         if (body === null || typeof body !== 'object' || !('pool' in body)) throw new Error('Missing pool')
+        if (!('expectedGeneration' in body) || body.expectedGeneration !== generation) {
+          return { ok: false, status: 409, body: { error: { code: 'stale_generation', message: 'changed' } } }
+        }
         const pool = body.pool
         if (pool === null || typeof pool !== 'object' || !('pinnedAccount' in pool) || typeof pool.pinnedAccount !== 'string') throw new Error('Missing account selection')
         providers = [provider('codex', pool.pinnedAccount)]
         return { ok: true, status: 200, body: { generation: 2, provider: providers[0] } }
       }
       if (request.path === '/api/v1/providers?verbose=true') {
-        return { ok: true, status: 200, body: { generation: 1, providers } }
+        return { ok: true, status: 200, body: { generation, providers } }
       }
       if (request.path === '/api/v1/usage') {
         return { ok: true, status: 200, body: { accounts } }
@@ -78,6 +83,18 @@ it('requires selection with two accounts and persists only the chosen account', 
   await act(async () => { button?.click() })
   expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({ pool: { pinnedAccount: 'codex:a' } })
   expect(Array.from(element.querySelectorAll('.usage-card')).filter((card) => card.textContent?.includes('In use'))).toHaveLength(1)
+})
+
+it('keeps a newer pool path and model list when the user picks an account', async () => {
+  accounts = [row('codex:a'), row('codex:b')]
+  await mount()
+  providers = [{ ...provider('codex'), models: ['m2'], pool: { accountsPath: 'new-pool' } }]
+  generation++
+  const button = Array.from(element.querySelectorAll('button')).find((candidate) => candidate.textContent?.includes('Use this account'))
+  await act(async () => { button?.click() })
+  const saved = calls.filter((call) => call.method === 'PUT').at(-1)?.body
+  expect(saved).toMatchObject({ pool: { pinnedAccount: 'codex:a', accountsPath: 'new-pool' } })
+  expect(saved).not.toHaveProperty('models')
 })
 
 it('shows a deleted selected account and allows choosing another', async () => {

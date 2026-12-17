@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { providerWriteFrom, quotaWindows as usageWindows, windowGradient, windowHeader } from '../renderer/src/views/UsageView'
-import type { ManagementCall, ManagementReply, ProviderView } from '@prism/contracts'
+import { quotaWindows as usageWindows, windowGradient, windowHeader } from '../renderer/src/views/UsageView'
+import type { ManagementCall, ManagementReply } from '@prism/contracts'
 
 interface RecordedCall extends ManagementCall {
   readonly timestamp: number
@@ -550,44 +550,5 @@ describe('antigravity quota windows', () => {
         windows,
       }).map((w) => w.label),
     ).toEqual(['Gemini 5 hour', 'Gemini Weekly', 'Claude 5 hour'])
-  })
-})
-
-describe('provider pin write', () => {
-  const provider: ProviderView = {
-    id: 'ag',
-    wire: 'antigravity',
-    models: ['gemini-3-pro'],
-    disabledModels: [],
-    enabled: true,
-    pool: {
-      pinnedAccount: '',
-      accountsPath: '',
-    },
-    credential: { state: 'set' },
-  }
-
-  it('round-trips the provider and swaps only the pinned account', () => {
-    const write = providerWriteFrom(provider, 7, {
-      ...(provider.pool as NonNullable<ProviderView['pool']>),
-      pinnedAccount: 'antigravity:probe',
-    })
-    expect(write.id).toBe('ag')
-    expect(write.wire).toBe('antigravity')
-    expect(write.models).toEqual(['gemini-3-pro'])
-    expect(write.expectedGeneration).toBe(7)
-    expect(write.pool?.pinnedAccount).toBe('antigravity:probe')
-    expect(write.pool?.accountsPath).toBe('')
-    expect(write.credential).toBeUndefined()
-  })
-
-  it('clears the pin without touching the rest of the pool', () => {
-    const pinned = { ...(provider.pool as NonNullable<ProviderView['pool']>), pinnedAccount: 'antigravity:probe' }
-    const write = providerWriteFrom({ ...provider, pool: pinned }, 8, {
-      ...pinned,
-      pinnedAccount: '',
-    })
-    expect(write.pool?.pinnedAccount).toBe('')
-    expect(write.pool?.accountsPath).toBe('')
   })
 })
