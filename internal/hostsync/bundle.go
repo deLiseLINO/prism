@@ -131,7 +131,7 @@ func adoptPushed(p, mine config.Provider, owned []string) config.Provider {
 // the key reference of a custom provider, the catalogs and pinned account of
 // a login provider, and the accounts path.
 func adopt(p, mine config.Provider) config.Provider {
-	if mine.Wire != p.Wire {
+	if mine.Wire != p.Wire && !(mine.Wire.Custom() && p.Wire.Custom()) {
 		mine = config.Provider{}
 	}
 	if p.Wire.Custom() {

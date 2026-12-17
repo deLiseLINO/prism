@@ -73,6 +73,29 @@ func addRelay(doc *config.Document) {
 	doc.Routes["default"] = "relay/r"
 }
 
+func TestWireChangeKeepsEachMachinesKey(t *testing.T) {
+	main, box := newMain(t), syncedMachine(t)
+	pusher := pusherFor(main, box, true)
+	pusher.PushAll(t.Context())
+	for _, change := range []struct {
+		machine machine
+		wire    config.Wire
+	}{{main, config.WireAnthropicMessages}, {box, config.WireOpenAIResponses}} {
+		edit(t, change.machine.cfg, func(doc *config.Document) {
+			p := doc.Providers["edge"]
+			p.Wire = change.wire
+			doc.Providers["edge"] = p
+		})
+		pusher.PushAll(t.Context())
+		for name, m := range map[string]machine{"main": main, "box": box} {
+			p := m.cfg.Get().Config.Providers["edge"]
+			if p.Wire != change.wire || p.APIKeyRef != "edge:default" {
+				t.Fatalf("%s: expected %s with the existing key, got %+v", name, change.wire, p)
+			}
+		}
+	}
+}
+
 func TestHostEditsReachTheMainMachineAndOtherHosts(t *testing.T) {
 	main, box := newMain(t), syncedMachine(t)
 	pusher := pusherFor(main, box, true)

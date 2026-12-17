@@ -303,13 +303,14 @@ func (s credentialStore) Committed(ctx context.Context, id string, previous, nex
 	old, oldExists, err := s.file.GetCustomDefaultSecret(ctx, account.ProviderID(id), ref)
 	secret, present, readErr := s.file.GetCustomDefaultSecret(ctx, account.ProviderID(id), current.APIKeyRef)
 	gen, genErr := s.file.CustomDefaultGeneration(ctx, account.ProviderID(id), current.APIKeyRef)
-	if err != nil || readErr != nil || genErr != nil || !present {
+	if err != nil || readErr != nil || genErr != nil || (!present && current.APIKeyRef != "") {
 		return errors.Join(err, readErr, genErr, account.ErrRefreshTransient)
 	}
 	if publisher, ok := s.pool.(interface {
-		PublishCredential(account.AccountID, account.CredentialGeneration, bool) error
+		PublishCustomCredential(account.AccountID, account.CredentialGeneration, bool) error
 	}); ok {
-		if err := publisher.PublishCredential(account.AccountID(id+":default"), gen, ref != current.APIKeyRef && (!oldExists || !bytes.Equal(old, secret))); err != nil {
+		changed := ref != current.APIKeyRef && (!present || !oldExists || !bytes.Equal(old, secret))
+		if err := publisher.PublishCustomCredential(account.AccountID(id+":default"), gen, changed); err != nil {
 			return err
 		}
 	}

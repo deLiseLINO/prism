@@ -53,6 +53,41 @@ func credentialInfer(h http.Handler) *httptest.ResponseRecorder {
 	return rec
 }
 
+func TestCustomProviderCanDropAndReplaceKeyWithoutRestart(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, "auth="+r.Header.Get("Authorization")+";")
+	}))
+	defer up.Close()
+	env, mgr := testEnv(t, config.Document{Version: config.SchemaVersion, Providers: map[string]config.Provider{
+		"edge": {Wire: config.WireOpenAIChat, BaseURL: up.URL + "/v1", Models: []string{"model"}},
+	}})
+	env.reconcileOnce(t.Context())
+	mgmt := management.New(env.pool, mgr, nil, nil, env.creds, nil, integrations.NewRegistry(), nil, nil).Handler()
+	infer := server.New(server.Options{Planner: server.NewConfigPlanner(mgr), Registry: env.registry, Pool: env.pool, Config: mgr}).Handler()
+	for _, key := range []string{"first", "second", "", "replacement"} {
+		snap := mgr.Get()
+		want := "auth=;"
+		if key == "" {
+			p := snap.Config.Providers["edge"]
+			p.APIKeyRef = ""
+			snap.Config.Providers["edge"] = p
+			if _, err := mgr.Update(snap.Config, snap.Generation); err != nil {
+				t.Fatal(err)
+			}
+			env.reconcileOnce(t.Context())
+		} else {
+			if out := credentialPut(mgmt, snap.Generation, key); out.Code != http.StatusOK {
+				t.Fatal(out.Body.String())
+			}
+			want = "auth=Bearer " + key + ";"
+		}
+		if out := credentialInfer(infer); out.Code != http.StatusOK || !strings.Contains(out.Body.String(), want) {
+			t.Fatalf("want %q, got %d %s", want, out.Code, out.Body.String())
+		}
+	}
+}
+
 func TestCredentialPublicationFailureKeepsActivePair(t *testing.T) {
 	for _, failure := range []string{"staging", "config-write", "stale"} {
 		t.Run(failure, func(t *testing.T) {
