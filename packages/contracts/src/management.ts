@@ -29,8 +29,6 @@ export interface WaitSettingsView {
   readonly idleMs?: number
 }
 
-// Provider response shape (internal/management/schema.go Provider). The daemon never echoes
-// apiKeyRef or credential bytes; the credential carries only its masked state.
 export type ProviderModelMode = 'logical' | 'raw'
 
 export interface ProviderView {
@@ -57,7 +55,7 @@ export interface ProviderView {
   readonly enabled?: boolean
   readonly pool?: PoolSettingsView
   readonly wait?: WaitSettingsView
-  readonly credential: { readonly state: 'set' | 'unset' | 'unknown' }
+  readonly credential: { readonly state: 'set' | 'unset' | 'unknown'; readonly revision?: string }
 }
 
 export interface ProviderModeWrite {

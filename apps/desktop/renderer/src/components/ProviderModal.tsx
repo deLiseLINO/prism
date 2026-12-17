@@ -3,7 +3,9 @@ import type { ProviderView } from '@prism/contracts'
 import { Banner, Button, Field, TextInput } from './Ui'
 import { Dialog, DialogSection } from './Patterns'
 import { useTask, describeError } from '../useAsync'
-import { ApiError, api, type ProviderWrite } from '../api'
+import { ApiError, api } from '../api'
+import { currentHost } from '../ActiveHost'
+import { EditConflict, editProvider, mergeField, saveConfig, withProvider } from '../configEdits'
 import { WIRE_OPTIONS, wireLabel } from '../wires'
 import { RenameChanges, useRenameDraft } from './ProviderRename'
 
@@ -16,7 +18,8 @@ export interface ProviderModalProps {
   readonly onSaved: (id: string) => void
 }
 
-export function ProviderModal({ existing, generation, onCancel, onSaved }: ProviderModalProps): JSX.Element {
+export function ProviderModal({ existing: initial, generation: initialGeneration, onCancel, onSaved }: ProviderModalProps): JSX.Element {
+  const [{ existing, generation }, setBaseline] = useState({ existing: initial, generation: initialGeneration })
   const [id, setId] = useState(existing?.id ?? '')
   const [wire, setWire] = useState<string>(existing?.wire ?? 'responses')
   const [baseURL, setBaseURL] = useState(existing?.baseURL ?? '')
@@ -33,44 +36,69 @@ export function ProviderModal({ existing, generation, onCancel, onSaved }: Provi
 
   async function save(): Promise<void> {
     if (invalid) return
+    const host = currentHost()
     const trimmedBase = baseURL.trim()
     const trimmedKey = apiKey.trim()
-    const write: ProviderWrite = {
-      id: id.trim(),
-      wire,
-      ...(trimmedBase === '' ? {} : { baseURL: trimmedBase }),
-      models: existing?.models ?? [],
-      disabledModels: existing?.disabledModels ?? [],
-      ...(existing?.syncedModels === undefined || existing.syncedModels === null ? {} : { syncedModels: [...existing.syncedModels] }),
-      ...(existing?.pool === undefined || existing.pool === null ? {} : { pool: existing.pool }),
-      ...(existing?.modelSettings === undefined ? {} : { modelSettings: { ...existing.modelSettings } }),
-      ...(trimmedKey === '' ? {} : { credential: trimmedKey }),
-      expectedGeneration: generation,
-    }
+    const credential = trimmedKey === '' ? {} : { credential: trimmedKey }
+    const nextId = id.trim()
     if (existing === null) {
-      if ((await task.run(() => api.createProvider(write))) === undefined) return
+      const created = await task.run(() =>
+        saveConfig({ generation }, api.providers, (latest) =>
+          api.createProvider({
+            id: nextId,
+            wire,
+            ...(trimmedBase === '' ? {} : { baseURL: trimmedBase }),
+            ...credential,
+            expectedGeneration: latest.generation,
+          }),
+        ),
+      )
+      if (created === undefined) return
     } else {
-      let current = { id: existing.id, generation }
+      const base = existing
+      function changes(current: ProviderView) {
+        if (currentHost() !== host) throw new EditConflict('Machine')
+        const nextWire = mergeField('Wire', base.wire, current.wire, wire)
+        const nextURL = mergeField('Base URL', base.baseURL, current.baseURL, trimmedBase || base.baseURL)
+        if (current !== base && (trimmedKey || nextURL !== current.baseURL)) {
+          if (trimmedKey && current.baseURL !== base.baseURL && current.baseURL !== trimmedBase) throw new EditConflict('Base URL')
+          const before = base.credential
+          const now = current.credential
+          if (before.state !== now.state || before.revision !== now.revision || (trimmedKey && before.state !== 'unset' && !before.revision)) {
+            throw new EditConflict('API key')
+          }
+        }
+        return {
+          ...(nextWire === current.wire ? {} : { wire: nextWire }),
+          ...(nextURL === current.baseURL ? {} : { baseURL: nextURL }),
+          ...credential,
+        }
+      }
+      let target = existing
+      let version = generation
       if (rename.renaming) {
-        const outcome = await task.run(() => api.renameProvider(existing.id, { to: rename.to, expectedGeneration: generation }))
+        const outcome = await task.run(() =>
+          withProvider(existing, generation, (current, expectedGeneration) => {
+            changes(current)
+            return api.renameProvider(existing.id, { to: rename.to, expectedGeneration })
+          }),
+        )
         if (outcome === undefined) return
         if (outcome.kind === 'blocked') {
           rename.blockedOnCommit(outcome.conflicts)
           return
         }
-        current = { id: rename.to, generation: outcome.response.generation }
+        version = outcome.response.generation
+        target = outcome.response.provider ?? { ...existing, id: rename.to }
+        setBaseline({ existing: { ...base, id: rename.to }, generation: version })
       }
-      const fieldsChanged =
-        wire !== existing.wire || (trimmedBase !== '' && trimmedBase !== (existing.baseURL ?? '')) || trimmedKey !== ''
-      if (!rename.renaming || fieldsChanged) {
-        const saved = await task.run(() =>
-          api.replaceProvider(current.id, { ...write, id: current.id, expectedGeneration: current.generation }),
-        )
+      if (wire !== existing.wire || (trimmedBase && trimmedBase !== existing.baseURL) || trimmedKey) {
+        const saved = await task.run(() => editProvider(target, version, changes))
         if (saved === undefined) return
       }
     }
     setApiKey('')
-    onSaved(id.trim())
+    onSaved(nextId)
   }
 
   return (
@@ -94,7 +122,7 @@ export function ProviderModal({ existing, generation, onCancel, onSaved }: Provi
         task.error !== null ? (
           <Banner tone="error" title={task.error instanceof ApiError && task.error.code === 'rename_incomplete' ? 'Rename saved, data still moving' : 'Save failed'}>
             {describeError(task.error)}
-            {task.error instanceof ApiError && task.error.code === 'stale_generation' ? (
+            {(task.error instanceof ApiError && task.error.code === 'stale_generation') || task.error instanceof EditConflict ? (
               <Button tone="ghost" size="sm" onClick={() => onSaved(existing?.id ?? id.trim())}>Re-fetch configuration</Button>
             ) : null}
           </Banner>

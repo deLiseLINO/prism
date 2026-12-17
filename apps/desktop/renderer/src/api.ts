@@ -145,7 +145,7 @@ export const api = {
   providers(): Promise<ProvidersView> {
     return call('GET', '/api/v1/providers?verbose=true')
   },
-  createProvider(body: ProviderWrite): Promise<ProviderMutationResponse> {
+  createProvider(body: ProviderWrite & { readonly wire: string }): Promise<ProviderMutationResponse> {
     return call('POST', '/api/v1/providers', body)
   },
   replaceProvider(id: string, body: ProviderWrite): Promise<ProviderMutationResponse> {
@@ -301,12 +301,12 @@ async function localCall<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: str
 // fetched provider keep their values byte-identical. Views omit keys the user did not touch.
 export interface ProviderWrite {
   readonly id: string
-  readonly wire: string
+  readonly wire?: string
   readonly baseURL?: string | null
   readonly apiKeyRef?: string | null
   readonly defaultModel?: string | null
-  readonly models: readonly string[]
-  readonly disabledModels: readonly string[]
+  readonly models?: readonly string[]
+  readonly disabledModels?: readonly string[]
   readonly syncedModels?: readonly string[] | null
   readonly modelSettings?: Readonly<Record<string, ModelSettingsView>> | null
   readonly enabled?: boolean | null

@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import type { HostSyncView, HostView } from '@prism/contracts'
 import { api } from '../api'
+import { EditConflict, saveConfig } from '../configEdits'
 import { useActiveHost } from '../ActiveHost'
 import { getInstallRun, onInstallSettled, startInstall, useInstallRun } from '../installRuns'
 import { AsyncBoundary, Button, Confirm, Empty, Field, TextInput, Toggle } from '../components/Ui'
@@ -50,14 +51,18 @@ function MachineRow({ host, generation, onChanged, active, onManage }: MachineRo
   }
 
   async function remove(): Promise<void> {
-    const result = await task.run(() => api.localDeleteHost(host.id, generation))
-    if (result === undefined) return
+    await task.run(() => api.localDeleteHost(host.id, generation))
     setPendingDelete(false)
     onChanged()
   }
 
   async function setAutoSync(enabled: boolean): Promise<void> {
-    const result = await syncTask.run(() => api.localSetHostAutoSync(host.id, { enabled, expectedGeneration: generation }))
+    const result = await syncTask.run(() => saveConfig({ generation }, async () => {
+      const latest = await api.localProviders()
+      const current = (await api.localHosts()).hosts.find((h) => h.id === host.id)
+      if (!current || current.address !== host.address || current.daemonPort !== host.daemonPort) throw new EditConflict('Machine')
+      return latest
+    }, ({ generation: expectedGeneration }) => api.localSetHostAutoSync(host.id, { enabled, expectedGeneration })))
     if (result === undefined) return
     onChanged()
   }
@@ -201,11 +206,9 @@ export function MachinesView(): JSX.Element {
   const gen = generation.state.kind === 'ready' ? generation.state.value : 0
 
   async function add(): Promise<void> {
-    const result = await addTask.run(() => api.localCreateHost({
-      id: id.trim(),
-      address: address.trim(),
-      expectedGeneration: gen,
-    }))
+    const result = await addTask.run(() => saveConfig({ generation: gen }, api.localProviders, (latest) =>
+      api.localCreateHost({ id: id.trim(), address: address.trim(), expectedGeneration: latest.generation }),
+    ))
     if (result === undefined) return
     setId('')
     setAddress('')

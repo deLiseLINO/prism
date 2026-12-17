@@ -47,7 +47,8 @@ type ModelsResponse struct {
 }
 
 type ProviderCredential struct {
-	State string `json:"state"`
+	State    string `json:"state"`
+	Revision string `json:"revision,omitempty"`
 }
 
 type Provider struct {

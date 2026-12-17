@@ -3,8 +3,11 @@ package management
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -405,6 +408,9 @@ func (s *Server) applyProvider(w http.ResponseWriter, r *http.Request, id string
 // writes the document under expected and publishes the credential. A stale
 // generation comes back as the config error so callers can retry.
 func (s *Server) commitProvider(ctx context.Context, snap config.Snapshot, id string, body ProviderWrite, expected uint64) (config.Snapshot, error) {
+	if expected != snap.Generation {
+		return config.Snapshot{}, fmt.Errorf("%w: expected %d, current %d", config.ErrStaleGeneration, expected, snap.Generation)
+	}
 	doc := snap.Config
 	if doc.Providers == nil {
 		doc.Providers = map[string]config.Provider{}
@@ -1005,13 +1011,19 @@ func (s *Server) providerView(ctx context.Context, doc config.Document, id strin
 
 // providerSummary is providerView without the resolved per-model facts.
 func (s *Server) providerSummary(ctx context.Context, _ config.Document, id string, p config.Provider) (Provider, error) {
-	state := "unset"
 	set, err := s.creds.Configured(ctx, id, p.APIKeyRef)
 	if err != nil {
 		return Provider{}, err
 	}
+	credential := ProviderCredential{State: "unset"}
 	if set {
-		state = "set"
+		credential.State = "set"
+		if p.APIKeyRef == "" || p.APIKeyRef == id+":default" {
+			credential.Revision = "default"
+		} else {
+			revision := sha256.Sum256([]byte(p.APIKeyRef))
+			credential.Revision = hex.EncodeToString(revision[:])
+		}
 	}
 	return Provider{
 		ID:               id,
@@ -1031,7 +1043,7 @@ func (s *Server) providerSummary(ctx context.Context, _ config.Document, id stri
 		Discovery:        p.Discovery,
 		Pool:             p.Pool,
 		Wait:             p.Wait,
-		Credential:       ProviderCredential{State: state},
+		Credential:       credential,
 	}, nil
 }
 

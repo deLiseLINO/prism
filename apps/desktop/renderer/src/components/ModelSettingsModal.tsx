@@ -115,6 +115,7 @@ export interface ModelSettingsModalProps {
   readonly takenNames?: readonly string[]
   readonly initial: ModelSettingsView | undefined
   readonly busy: boolean
+  readonly error?: Error | null
   readonly onCancel: () => void
   readonly onSave: (draft: ModelSettingsDraft) => void
 }
@@ -140,6 +141,7 @@ export function ModelSettingsModal({
   takenNames = [],
   initial,
   busy,
+  error,
   onCancel,
   onSave,
 }: ModelSettingsModalProps): JSX.Element {
@@ -252,6 +254,7 @@ export function ModelSettingsModal({
       title={<span className="num">{model}</span>}
       subtitle={<span className="badge badge--muted">{providerId}</span>}
       onClose={onCancel}
+      error={error && <p className="msm-note msm-error" role="alert">{error.message}</p>}
       footer={
         <>
           <Button tone="ghost" onClick={resetAll} disabled={busy}>
