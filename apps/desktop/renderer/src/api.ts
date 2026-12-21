@@ -322,7 +322,7 @@ export interface ModelSettingsView {
   readonly cost?: ModelCostView
   readonly imageInput?: boolean
   readonly reasoningEfforts?: readonly string[]
-  readonly wire?: 'responses' | 'chat' | 'messages' | 'gemini'
+  readonly wire?: 'responses' | 'chat' | 'messages' | 'google'
 }
 
 // Internal narrowings consumed by the views.

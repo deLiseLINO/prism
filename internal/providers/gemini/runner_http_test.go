@@ -77,7 +77,7 @@ func run(t *testing.T, r *gemini.Runner, base string, req canon.Request) (*colle
 	t.Helper()
 	sink := &collector{}
 	err := r.Run(context.Background(), provider.RunRequest{
-		Target:  provider.Target{Provider: "g", Wire: provider.WireGemini, BaseURL: base, APIKeyRef: "key", Model: req.Model},
+		Target:  provider.Target{Provider: "g", Wire: provider.WireGoogle, BaseURL: base, APIKeyRef: "key", Model: req.Model},
 		Request: req,
 	}, sink)
 	return sink, err

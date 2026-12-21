@@ -20,7 +20,7 @@ func modelsRequest(ctx context.Context, p config.Provider, apiKey string) (*http
 	if err != nil {
 		return nil, err
 	}
-	if p.Wire == config.WireGemini {
+	if p.Wire == config.WireGoogle {
 		u.Path = gemini.APIBase(u.Path) + "/models"
 		u.RawQuery = "pageSize=1000"
 	} else {
@@ -37,7 +37,7 @@ func modelsRequest(ctx context.Context, p config.Provider, apiKey string) (*http
 		if apiKey != "" {
 			req.Header.Set("Authorization", "Bearer "+apiKey)
 		}
-	case config.WireGemini:
+	case config.WireGoogle:
 		if apiKey != "" {
 			req.Header.Set("x-goog-api-key", apiKey)
 		}

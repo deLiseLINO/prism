@@ -36,7 +36,7 @@ func (d wireDispatcher) Run(ctx context.Context, req provider.RunRequest, sink p
 		return d.chat.Run(ctx, req, sink)
 	case provider.WireMessages:
 		return d.messages.Run(ctx, req, sink)
-	case provider.WireGemini:
+	case provider.WireGoogle:
 		return d.gemini.Run(ctx, req, sink)
 	default:
 		return fmt.Errorf("prism: provider %q has no runner for wire %d", req.Target.Provider, req.Target.Wire)

@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	wireName       = "gemini"
+	wireName       = "google"
 	signatureStore = "gemini"
 	continueNudge  = "Continue."
 )

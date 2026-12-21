@@ -266,7 +266,7 @@ func (m modelSyncer) remoteModelsCustom(ctx context.Context, id string, p config
 		return nil, err
 	}
 	parse := parseOpenAIModelList
-	if p.Wire == config.WireGemini {
+	if p.Wire == config.WireGoogle {
 		parse = parseGeminiModelList
 	}
 	rows, err := parse(raw)

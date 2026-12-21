@@ -45,7 +45,7 @@ func New(resolve KeyResolver, client *http.Client) *Runner {
 }
 
 func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider.Sink) error {
-	if req.Target.Wire != provider.WireGemini {
+	if req.Target.Wire != provider.WireGoogle {
 		return invalidRequest(fmt.Errorf("gemini: target wire %d is not gemini", req.Target.Wire))
 	}
 	if req.Target.BaseURL == "" {

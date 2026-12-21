@@ -233,7 +233,7 @@ func (e *daemonEnv) buildRunner(id string, p config.Provider) (provider.Runner, 
 		}, nil
 	case config.WireAntigravity:
 		return antigravity.NewRunner(antigravityCreds{ref: e.refresher}, e.streamClient, p.BaseURL, func() config.Provider { return e.cfg.Get().Config.Providers[id] })
-	case config.WireOpenAIResponses, config.WireOpenAIChat, config.WireAnthropicMessages, config.WireGemini:
+	case config.WireOpenAIResponses, config.WireOpenAIChat, config.WireAnthropicMessages, config.WireGoogle:
 		return wireDispatcher{
 			creds:     &e.creds,
 			responses: customresponses.New(customKey{e.creds}.Resolve, customresponses.Options{Client: e.streamClient}),
