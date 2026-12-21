@@ -9,7 +9,7 @@ import { EditConflict, editProvider, mergeField, saveConfig, withProvider } from
 import { WIRE_OPTIONS, wireLabel } from '../wires'
 import { RenameChanges, useRenameDraft } from './ProviderRename'
 
-const BASE_URL_WIRES: readonly string[] = ['responses', 'messages', 'chat']
+const BASE_URL_WIRES: readonly string[] = ['responses', 'messages', 'chat', 'google']
 
 export interface ProviderModalProps {
   readonly existing: ProviderView | null

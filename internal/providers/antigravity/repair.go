@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/deLiseLINO/prism/internal/providers/gemini"
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
 
@@ -32,7 +33,7 @@ func repairEnvelope(body []byte, errorPayload string) ([]byte, bool) {
 	changed := false
 	if thinkingError && env.Request.GenerationConfig != nil && len(env.Request.GenerationConfig.ThinkingConfig) > 0 {
 		env.Request.GenerationConfig.ThinkingConfig = nil
-		if env.Request.GenerationConfig.empty() {
+		if env.Request.GenerationConfig.Empty() {
 			env.Request.GenerationConfig = nil
 		}
 		changed = true
@@ -54,7 +55,7 @@ func repairEnvelope(body []byte, errorPayload string) ([]byte, bool) {
 }
 
 func repairDeclarations(env *envelope, errorPayload string) bool {
-	var declarations []*geminiFunctionDeclaration
+	var declarations []*gemini.FunctionDeclaration
 	for ti := range env.Request.Tools {
 		for di := range env.Request.Tools[ti].FunctionDeclarations {
 			decl := &env.Request.Tools[ti].FunctionDeclarations[di]
@@ -72,7 +73,7 @@ func repairDeclarations(env *envelope, errorPayload string) bool {
 	}
 	targets := declarations
 	if index >= 0 && index < len(declarations) {
-		targets = []*geminiFunctionDeclaration{declarations[index]}
+		targets = []*gemini.FunctionDeclaration{declarations[index]}
 	}
 	for _, decl := range targets {
 		decl.Parameters = json.RawMessage(emptyObjectSchema)
@@ -89,7 +90,7 @@ func repairSignatures(env *envelope) bool {
 			if part.FunctionCall == nil || part.ThoughtSignature != "" {
 				continue
 			}
-			part.ThoughtSignature = signatureSentinel
+			part.ThoughtSignature = gemini.SignatureSentinel
 			changed = true
 		}
 	}

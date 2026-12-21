@@ -11,6 +11,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/config"
 	"github.com/deLiseLINO/prism/internal/providers/anthropic"
+	"github.com/deLiseLINO/prism/internal/providers/gemini"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
 )
 
@@ -19,7 +20,12 @@ func modelsRequest(ctx context.Context, p config.Provider, apiKey string) (*http
 	if err != nil {
 		return nil, err
 	}
-	u.Path = openaierr.APIBase(u.Path) + "/models"
+	if p.Wire == config.WireGoogle {
+		u.Path = gemini.APIBase(u.Path) + "/models"
+		u.RawQuery = "pageSize=1000"
+	} else {
+		u.Path = openaierr.APIBase(u.Path) + "/models"
+	}
 	u.RawPath = ""
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -30,6 +36,10 @@ func modelsRequest(ctx context.Context, p config.Provider, apiKey string) (*http
 	case config.WireOpenAIChat, config.WireOpenAIResponses:
 		if apiKey != "" {
 			req.Header.Set("Authorization", "Bearer "+apiKey)
+		}
+	case config.WireGoogle:
+		if apiKey != "" {
+			req.Header.Set("x-goog-api-key", apiKey)
 		}
 	case config.WireAnthropicMessages:
 		req.Header.Set("x-api-key", apiKey)
@@ -194,4 +204,23 @@ func modalityField(raw json.RawMessage) (present, hasImage, ok bool) {
 		}
 	}
 	return true, false, true
+}
+
+func parseGeminiModelList(body []byte) ([]listedModel, error) {
+	models, err := gemini.ParseModelList(body)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]listedModel, 0, len(models))
+	for _, m := range models {
+		row := listedModel{ID: m.ID}
+		if m.InputTokenLimit > 0 {
+			row.ContextWindow = &m.InputTokenLimit
+		}
+		if m.OutputLimit > 0 {
+			row.MaxOutput = &m.OutputLimit
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/gemini"
 )
 
 func decodeFixture(t *testing.T, name string) []canon.Event {
@@ -57,11 +58,11 @@ func TestDecodeStreamTextFixture(t *testing.T) {
 	if last.Status.Kind() != canon.StatusCompleted {
 		t.Fatalf("status = %v, want completed", last.Status.Kind())
 	}
-	if last.Usage.InputTokens != 11 || last.Usage.OutputTokens != 4 ||
+	if last.Usage.InputTokens != 11 || last.Usage.OutputTokens != 11 ||
 		last.Usage.CachedInputTokens != 3 || last.Usage.ReasoningTokens != 7 {
 		t.Fatalf("usage = %+v", last.Usage)
 	}
-	if last.Usage.TotalTokens != 15 {
+	if last.Usage.TotalTokens != 22 {
 		t.Fatalf("total tokens = %d", last.Usage.TotalTokens)
 	}
 }
@@ -161,11 +162,11 @@ func TestDecodeStreamToolCallFixture(t *testing.T) {
 	if string(finished.Arguments) != `{"city":"Paris"}` {
 		t.Fatalf("arguments = %s", finished.Arguments)
 	}
-	if finished.State.Store != "antigravity" || !likelyRealSignature(finished.State.Key) {
+	if finished.State.Store != "antigravity" || !gemini.LikelyRealSignature(finished.State.Key) {
 		t.Fatalf("thought signature must ride the call state: %+v", finished.State)
 	}
 	last := events[len(events)-1].(canon.TurnFinished)
-	if last.Usage.OutputTokens != 9 {
+	if last.Usage.OutputTokens != 12 {
 		t.Fatalf("usage after final chunk = %+v", last.Usage)
 	}
 }

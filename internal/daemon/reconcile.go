@@ -24,6 +24,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/providers/customchat"
 	"github.com/deLiseLINO/prism/internal/providers/customimages"
 	"github.com/deLiseLINO/prism/internal/providers/customresponses"
+	"github.com/deLiseLINO/prism/internal/providers/gemini"
 	"github.com/deLiseLINO/prism/internal/rename"
 )
 
@@ -232,11 +233,12 @@ func (e *daemonEnv) buildRunner(id string, p config.Provider) (provider.Runner, 
 		}, nil
 	case config.WireAntigravity:
 		return antigravity.NewRunner(antigravityCreds{ref: e.refresher}, e.streamClient, p.BaseURL, func() config.Provider { return e.cfg.Get().Config.Providers[id] })
-	case config.WireOpenAIResponses, config.WireOpenAIChat, config.WireAnthropicMessages:
+	case config.WireOpenAIResponses, config.WireOpenAIChat, config.WireAnthropicMessages, config.WireGoogle:
 		return wireDispatcher{
 			creds:     &e.creds,
 			responses: customresponses.New(customKey{e.creds}.Resolve, customresponses.Options{Client: e.streamClient}),
 			chat:      customchat.New(customKey{e.creds}.Resolve, customchat.Options{Client: e.streamClient}),
+			gemini:    gemini.New(customKey{e.creds}.Resolve, e.streamClient),
 			messages:  anthropicRunner{runner: anthropic.New(anthropic.Options{BaseURL: p.BaseURL, HTTP: e.streamClient}), creds: e.creds, provider: providerID},
 			images:    customimages.New(customKey{e.creds}.Resolve, e.streamClient),
 		}, nil

@@ -139,12 +139,12 @@ func (c *command) runDoctor(ctx context.Context, rt *cliRuntime, p printer) erro
 	var problems []string
 	for _, pr := range providers.Providers {
 		switch pr.Wire {
-		case "responses", "chat":
+		case "responses", "chat", "google":
 			if pr.BaseURL == "" {
 				problems = append(problems, fmt.Sprintf("provider %s: wire %s requires an endpoint", pr.ID, pr.Wire))
 			}
 		}
-		if pr.Credential.State == "unset" && pr.Wire != "responses" && pr.Wire != "chat" && pr.Wire != "messages" {
+		if pr.Credential.State == "unset" && pr.Wire != "responses" && pr.Wire != "chat" && pr.Wire != "messages" && pr.Wire != "google" {
 			problems = append(problems, fmt.Sprintf("provider %s: credential unset", pr.ID))
 		}
 	}

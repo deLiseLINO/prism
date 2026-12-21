@@ -134,7 +134,7 @@ export interface ModelSettingsView {
   readonly cost?: ModelCostView
   readonly imageInput?: boolean
   readonly reasoningEfforts?: readonly string[]
-  readonly wire?: 'responses' | 'chat' | 'messages'
+  readonly wire?: 'responses' | 'chat' | 'messages' | 'google'
 }
 
 // Response of POST /api/v1/providers and PUT /api/v1/providers/{id}: the new generation plus
@@ -167,7 +167,7 @@ export interface ConnectPlan {
   readonly exists: boolean
 }
 
-export type ConnectWire = 'responses' | 'chat' | 'messages'
+export type ConnectWire = 'responses' | 'chat' | 'messages' | 'google'
 
 export interface ConnectModelWire {
   readonly model: string
