@@ -1,0 +1,412 @@
+package gemini
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/deLiseLINO/prism/internal/canon"
+)
+
+const (
+	emptyPlaceholder           = "(empty)"
+	emptyToolOutputPlaceholder = "(empty tool output)"
+	missingToolResultText      = "[missing tool_result for this tool_use in history]"
+	orphanToolResultPrefix     = "[tool_result without adjacent tool_use: "
+	rootSchemaFallback         = `{"type":"object","properties":{}}`
+)
+
+// ContentsOptions tune how the conversation becomes contents.
+type ContentsOptions struct {
+	// Wire prefixes error messages.
+	Wire string
+	// SignatureStore names the OpaqueRef store a function call's thought
+	// signature comes back in.
+	SignatureStore string
+	// Signature returns the remembered thought signature of a call the
+	// client sent back without one, or "".
+	Signature func(canon.CallID) string
+	// SignEveryCall puts the turn's signature, or the sentinel, on every
+	// call of a model turn. Without it only the first call carries one, the
+	// way Google returns them, and the others keep their own.
+	SignEveryCall bool
+	// KeepLateInstructions leaves system and developer messages that follow
+	// the start of the conversation in place as user text instead of moving
+	// them into the system instruction, so the prompt prefix stays stable.
+	KeepLateInstructions bool
+}
+
+type contentsBuilder struct {
+	opts       ContentsOptions
+	contents   []Content
+	pendingSig string
+}
+
+type wireCall struct {
+	name string
+	id   string
+}
+
+// BuildContents turns the request's instructions and input into the system
+// instruction and the contents.
+func BuildContents(instructions []canon.Content, items []canon.Item, opts ContentsOptions) (*Content, []Content, error) {
+	b := &contentsBuilder{opts: opts}
+	system := append([]canon.Content(nil), instructions...)
+	input := make([]canon.Item, 0, len(items))
+	for _, item := range items {
+		if msg, ok := item.(canon.Message); ok && (msg.Role == canon.RoleSystem || msg.Role == canon.RoleDeveloper) {
+			if !opts.KeepLateInstructions || len(input) == 0 {
+				system = append(system, msg.Content...)
+				continue
+			}
+		}
+		input = append(input, item)
+	}
+	instruction, err := b.systemInstruction(system)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := b.buildContents(input); err != nil {
+		return nil, nil, err
+	}
+	sanitizeSignatures(b.contents)
+	return instruction, b.contents, nil
+}
+
+func (b *contentsBuilder) invalid(format string, args ...any) error {
+	return fmt.Errorf(b.opts.Wire+": "+format, args...)
+}
+
+func (b *contentsBuilder) systemInstruction(instructions []canon.Content) (*Content, error) {
+	var texts []string
+	for _, c := range instructions {
+		switch v := c.(type) {
+		case canon.TextContent:
+			if v.Text != "" {
+				texts = append(texts, v.Text)
+			}
+		default:
+			return nil, b.invalid("system instruction content %T is not representable on the %s wire", c, b.opts.Wire)
+		}
+	}
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	return &Content{Parts: []Part{{Text: strings.Join(texts, "\n\n")}}}, nil
+}
+
+func (b *contentsBuilder) buildContents(items []canon.Item) error {
+	for i := 0; i < len(items); {
+		switch item := items[i].(type) {
+		case canon.Message:
+			c, err := b.messageContent(item)
+			if err != nil {
+				return err
+			}
+			if c != nil {
+				b.contents = append(b.contents, *c)
+			}
+			i++
+		case canon.ReasoningItem:
+			b.reasoning(item)
+			i++
+		case canon.FunctionCall:
+			n, err := b.functionCalls(items[i:])
+			if err != nil {
+				return err
+			}
+			i += n
+		case canon.FunctionOutput:
+			b.orphanOutput(item)
+			i++
+		default:
+			return b.invalid("canon item %T is not representable on the %s wire", item, b.opts.Wire)
+		}
+	}
+	for i := range b.contents {
+		if b.contents[i].Role == "user" && len(b.contents[i].Parts) == 0 {
+			b.contents[i].Parts = []Part{{Text: emptyPlaceholder}}
+		}
+	}
+	return nil
+}
+
+func (b *contentsBuilder) messageContent(msg canon.Message) (*Content, error) {
+	role := "user"
+	switch msg.Role {
+	case canon.RoleAssistant:
+		role = "model"
+	case canon.RoleUser, canon.RoleSystem, canon.RoleDeveloper:
+	default:
+		return nil, b.invalid("canon message role %d is not representable on the %s wire", msg.Role, b.opts.Wire)
+	}
+	var parts []Part
+	for _, c := range msg.Content {
+		switch v := c.(type) {
+		case canon.TextContent:
+			if v.Text != "" {
+				parts = append(parts, Part{Text: v.Text})
+			}
+		case canon.ImageContent:
+			parts = append(parts, Part{InlineData: &InlineData{
+				MimeType: v.MIMEType,
+				Data:     base64.StdEncoding.EncodeToString(v.Data),
+			}})
+		default:
+			return nil, b.invalid("message content %T is not representable on the %s wire", c, b.opts.Wire)
+		}
+	}
+	if len(parts) == 0 {
+		if role == "user" {
+			return &Content{Role: role, Parts: []Part{{Text: emptyPlaceholder}}}, nil
+		}
+		return nil, nil
+	}
+	return &Content{Role: role, Parts: parts}, nil
+}
+
+func (b *contentsBuilder) reasoning(item canon.ReasoningItem) {
+	// A thought the upstream cannot verify is stripped from the wire anyway;
+	// replaying it would only leave an empty model turn behind.
+	if item.Content == "" || !LikelyRealSignature(item.Signature) {
+		return
+	}
+	parts := []Part{{Text: item.Content, Thought: true, ThoughtSignature: item.Signature}}
+	b.pendingSig = item.Signature
+	// Thinking joins the model turn that is still open at the tail. Behind a
+	// user or tool-result turn it starts its own model turn, so an earlier
+	// turn never gains thoughts that belong to a later one.
+	if n := len(b.contents); n > 0 && b.contents[n-1].Role == "model" {
+		b.contents[n-1].Parts = append(b.contents[n-1].Parts, parts...)
+		return
+	}
+	b.contents = append(b.contents, Content{Role: "model", Parts: parts})
+}
+
+func (b *contentsBuilder) callSignature(call canon.FunctionCall) string {
+	if call.State.Store == b.opts.SignatureStore && LikelyRealSignature(call.State.Key) {
+		return call.State.Key
+	}
+	if b.opts.Signature != nil {
+		if sig := b.opts.Signature(call.CallID); LikelyRealSignature(sig) {
+			return sig
+		}
+	}
+	return ""
+}
+
+func (b *contentsBuilder) functionCalls(items []canon.Item) (int, error) {
+	var calls []canon.FunctionCall
+	for _, item := range items {
+		call, ok := item.(canon.FunctionCall)
+		if !ok {
+			break
+		}
+		calls = append(calls, call)
+	}
+	n := len(calls)
+	sig := b.pendingSig
+	b.pendingSig = ""
+	parts := make([]Part, 0, len(calls))
+	wireCalls := make([]wireCall, 0, len(calls))
+	signed := false
+	for i, call := range calls {
+		if call.Name == "" {
+			return 0, b.invalid("tool call name is empty")
+		}
+		name := string(call.Name)
+		part := Part{FunctionCall: &FunctionCall{
+			Name: name,
+			Args: json.RawMessage(call.Arguments),
+			ID:   string(call.CallID),
+		}}
+		callSig := b.callSignature(call)
+		if callSig == "" && (b.opts.SignEveryCall || i == 0) {
+			callSig = sig
+		}
+		if callSig == "" && b.opts.SignEveryCall {
+			callSig = SignatureSentinel
+		}
+		part.ThoughtSignature = callSig
+		signed = signed || callSig != ""
+		parts = append(parts, part)
+		wireCalls = append(wireCalls, wireCall{name: name, id: string(call.CallID)})
+	}
+	// Google checks the first function call of each model turn.
+	if !signed {
+		parts[0].ThoughtSignature = SignatureSentinel
+	}
+	b.contents = append(b.contents, Content{Role: "model", Parts: parts})
+
+	var responseParts []Part
+	consumed := 0
+	outputs := make([]canon.FunctionOutput, 0, len(items)-n)
+	for _, item := range items[n:] {
+		out, ok := item.(canon.FunctionOutput)
+		if !ok {
+			break
+		}
+		outputs = append(outputs, out)
+		consumed++
+	}
+	matched := make(map[string]bool, len(wireCalls))
+	for _, out := range outputs {
+		wire := popCall(wireCalls, matched, string(out.CallID))
+		result, err := b.outputResultText(out)
+		if err != nil {
+			return 0, err
+		}
+		if wire == nil {
+			responseParts = append(responseParts, Part{Text: orphanToolResultPrefix + string(out.CallID) + "]\n" + result})
+			continue
+		}
+		response := &FunctionResponse{Name: wire.name, ID: wire.id}
+		response.Response.Result = result
+		responseParts = append(responseParts, Part{FunctionResponse: response})
+		for _, c := range out.Output {
+			if img, ok := c.(canon.ImageContent); ok {
+				responseParts = append(responseParts, Part{InlineData: &InlineData{
+					MimeType: img.MIMEType,
+					Data:     base64.StdEncoding.EncodeToString(img.Data),
+				}})
+			}
+		}
+	}
+	for _, wire := range wireCalls {
+		if matched[wire.id] {
+			continue
+		}
+		response := &FunctionResponse{Name: wire.name, ID: wire.id}
+		response.Response.Result = missingToolResultText
+		responseParts = append(responseParts, Part{FunctionResponse: response})
+	}
+	b.contents = append(b.contents, Content{Role: "user", Parts: responseParts})
+	return n + consumed, nil
+}
+
+func popCall(calls []wireCall, matched map[string]bool, callID string) *wireCall {
+	if callID == "" {
+		return nil
+	}
+	for i := range calls {
+		if calls[i].id == callID && !matched[callID] {
+			matched[callID] = true
+			return &calls[i]
+		}
+	}
+	return nil
+}
+
+func (b *contentsBuilder) orphanOutput(out canon.FunctionOutput) {
+	result, _ := b.outputResultText(out)
+	b.contents = append(b.contents, Content{Role: "user", Parts: []Part{{
+		Text: orphanToolResultPrefix + string(out.CallID) + "]\n" + result,
+	}}})
+}
+
+func (b *contentsBuilder) outputResultText(out canon.FunctionOutput) (string, error) {
+	var texts []string
+	for _, c := range out.Output {
+		switch v := c.(type) {
+		case canon.TextContent:
+			if v.Text != "" {
+				texts = append(texts, v.Text)
+			}
+		case canon.ImageContent:
+		default:
+			return "", b.invalid("tool output content %T is not representable on the %s wire", c, b.opts.Wire)
+		}
+	}
+	if len(texts) == 0 {
+		return emptyToolOutputPlaceholder, nil
+	}
+	return strings.Join(texts, "\n"), nil
+}
+
+// sanitizeSignatures drops signatures from user turns and thoughts the
+// upstream cannot verify from model turns.
+func sanitizeSignatures(contents []Content) {
+	for i := range contents {
+		isModel := contents[i].Role == "model"
+		kept := contents[i].Parts[:0]
+		for _, part := range contents[i].Parts {
+			if !isModel {
+				part.ThoughtSignature = ""
+				kept = append(kept, part)
+				continue
+			}
+			if part.Thought && !LikelyRealSignature(part.ThoughtSignature) {
+				continue
+			}
+			kept = append(kept, part)
+		}
+		contents[i].Parts = kept
+	}
+}
+
+// DeclareJSONSchema declares a function tool with its parameters as a JSON
+// schema, the form Gemini models take as is.
+func DeclareJSONSchema(wire string, tool canon.FunctionTool) (FunctionDeclaration, error) {
+	decl := FunctionDeclaration{Name: string(tool.Name), Description: tool.Description}
+	parameters := tool.Parameters
+	if len(parameters) == 0 {
+		parameters = []byte(rootSchemaFallback)
+	}
+	var schema map[string]json.RawMessage
+	if json.Unmarshal(parameters, &schema) != nil || schema == nil {
+		return decl, fmt.Errorf("%s: tool %q parameters must be a JSON schema object", wire, tool.Name)
+	}
+	decl.ParametersJSONSchema = parameters
+	return decl, nil
+}
+
+// BuildTools turns tool definitions and the tool choice into declarations and
+// a tool config. declare builds one function declaration.
+func BuildTools(wire string, tools []canon.Tool, choice canon.ToolChoice, declare func(canon.FunctionTool) (FunctionDeclaration, error)) ([]Tool, *ToolConfig, error) {
+	if len(tools) == 0 {
+		switch choice.(type) {
+		case canon.ToolRequired, canon.ToolNamed:
+			return nil, nil, fmt.Errorf("%s: forced tool choice requires declared tools", wire)
+		}
+		return nil, nil, nil
+	}
+	var decls []FunctionDeclaration
+	for _, t := range tools {
+		v, ok := t.(canon.FunctionTool)
+		if !ok {
+			return nil, nil, fmt.Errorf("%s: tool definition %T is not representable on the %s wire", wire, t, wire)
+		}
+		decl, err := declare(v)
+		if err != nil {
+			return nil, nil, err
+		}
+		decls = append(decls, decl)
+	}
+	var config *ToolConfig
+	switch c := choice.(type) {
+	case nil, canon.ToolAuto:
+	case canon.ToolNone:
+		config = &ToolConfig{FunctionCallingConfig: FunctionCallingConfig{Mode: "NONE"}}
+	case canon.ToolRequired:
+		config = &ToolConfig{FunctionCallingConfig: FunctionCallingConfig{Mode: "ANY"}}
+	case canon.ToolNamed:
+		found := false
+		for _, decl := range decls {
+			if decl.Name == string(c.Name) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("%s: named tool choice %q has no matching declaration", wire, c.Name)
+		}
+		config = &ToolConfig{FunctionCallingConfig: FunctionCallingConfig{
+			Mode:                 "ANY",
+			AllowedFunctionNames: []string{string(c.Name)},
+		}}
+	default:
+		return nil, nil, fmt.Errorf("%s: tool choice %T is not representable on the %s wire", wire, choice, wire)
+	}
+	return []Tool{{FunctionDeclarations: decls}}, config, nil
+}

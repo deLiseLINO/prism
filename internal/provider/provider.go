@@ -23,6 +23,7 @@ const (
 	WireResponses
 	WireMessages
 	WireChat
+	WireGemini
 )
 
 type Target struct {

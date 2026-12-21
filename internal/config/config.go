@@ -28,18 +28,19 @@ const (
 	WireAnthropicMessages Wire = "messages"
 	WireOpenAIChat        Wire = "chat"
 	WireCline             Wire = "cline"
+	WireGemini            Wire = "gemini"
 )
 
 func (w Wire) valid() bool {
 	switch w {
-	case WireCodex, WireAntigravity, WireOpenAIResponses, WireAnthropicMessages, WireOpenAIChat, WireCline:
+	case WireCodex, WireAntigravity, WireOpenAIResponses, WireAnthropicMessages, WireOpenAIChat, WireCline, WireGemini:
 		return true
 	}
 	return false
 }
 
 func (w Wire) Custom() bool {
-	return w == WireOpenAIResponses || w == WireAnthropicMessages || w == WireOpenAIChat
+	return w == WireOpenAIResponses || w == WireAnthropicMessages || w == WireOpenAIChat || w == WireGemini
 }
 
 // RotatesRefreshToken reports whether a login wire's token endpoint issues a
@@ -784,7 +785,7 @@ func (p Provider) validateEndpoints(providerID string) error {
 }
 
 func needsBaseURL(w Wire) bool {
-	return w == WireOpenAIResponses || w == WireOpenAIChat
+	return w == WireOpenAIResponses || w == WireOpenAIChat || w == WireGemini
 }
 
 func validReasoningEffort(e string) bool {

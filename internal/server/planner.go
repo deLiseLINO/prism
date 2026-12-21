@@ -200,6 +200,8 @@ func wireFor(w config.Wire) provider.Wire {
 		return provider.WireMessages
 	case config.WireOpenAIChat, config.WireCline:
 		return provider.WireChat
+	case config.WireGemini:
+		return provider.WireGemini
 	default:
 		return provider.WireResponses
 	}

@@ -117,7 +117,7 @@ func (w waitingRunner) Run(ctx context.Context, req RunRequest, sink Sink) error
 
 func streamWait(req RunRequest) bool {
 	switch req.Target.Wire {
-	case WireCodex, WireAntigravity, WireMessages:
+	case WireCodex, WireAntigravity, WireMessages, WireGemini:
 		return true
 	default:
 		return req.Request.Stream

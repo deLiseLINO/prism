@@ -23,12 +23,6 @@ const (
 
 	continueNudge = "(continue)"
 
-	emptyPlaceholder           = "(empty)"
-	emptyToolOutputPlaceholder = "(empty tool output)"
-	missingToolResultText      = "[missing tool_result for this tool_use in history]"
-	orphantToolResultPrefix    = "[tool_result without adjacent tool_use: "
-	unrepresentableCallPrefix  = "[tool_use without a usable id: "
-
 	signatureStore = "antigravity"
 )
 

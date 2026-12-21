@@ -1,22 +1,26 @@
-package antigravity
+package gemini
 
 import (
 	"strings"
 	"unicode"
 )
 
-const signatureSentinel = "skip_thought_signature_validator"
+// SignatureSentinel is the placeholder signature Google accepts on a function
+// call whose real thought signature is unknown.
+const SignatureSentinel = "skip_thought_signature_validator"
 
 var signatureForeignPrefixes = []string{
 	"fc", "ctc", "tsc", "call", "msg", "rs", "resp", "reasoning",
 	"item", "ws", "toolu", "tool", "func", "function",
 }
 
-func likelyRealSignature(sig string) bool {
+// LikelyRealSignature reports whether sig looks like a Google thought signature
+// rather than an empty value, the sentinel or an id from another wire.
+func LikelyRealSignature(sig string) bool {
 	if len(sig) < 16 {
 		return false
 	}
-	if sig == signatureSentinel {
+	if sig == SignatureSentinel {
 		return false
 	}
 	lower := strings.ToLower(sig)

@@ -118,7 +118,7 @@ func Parse(raw string) (Link, error) {
 		return Link{}, errors.New("link has no wire")
 	}
 	if !config.Wire(l.Wire).Custom() {
-		return Link{}, fmt.Errorf("wire %q is not supported, use responses, chat or messages", l.Wire)
+		return Link{}, fmt.Errorf("wire %q is not supported, use responses, chat, messages or gemini", l.Wire)
 	}
 
 	l.Endpoints = q["endpoint"]
@@ -160,7 +160,7 @@ func Parse(raw string) (Link, error) {
 			return Link{}, errors.New("link has a modelWire with an empty model")
 		}
 		if !config.Wire(wire).Custom() {
-			return Link{}, fmt.Errorf("modelWire wire %q for model %q is not supported, use responses, chat or messages", wire, model)
+			return Link{}, fmt.Errorf("modelWire wire %q for model %q is not supported, use responses, chat, messages or gemini", wire, model)
 		}
 		if len(l.Models) > 0 && !slices.Contains(l.Models, model) {
 			return Link{}, fmt.Errorf("modelWire model %q is not one of the link's models", model)

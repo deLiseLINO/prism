@@ -246,9 +246,9 @@ var helpProviders = `Usage: prism providers list [--verbose] [--json]
        prism providers disable <id> [--json]
        prism providers remove <id> [--json]
        prism providers rename <id> <new-id> [--dry-run] [--json]
-Wires: codex, antigravity, responses, chat, messages
+Wires: codex, antigravity, responses, chat, messages, gemini
 --fallback-url names another instance of the same service (responses, chat,
-messages), tried in the given order when the endpoint is unreachable or
+messages, gemini), tried in the given order when the endpoint is unreachable or
 answers 429/502/503/504 before any output. On edit it replaces the stored list.
 --spread sends each client session to its own address among the endpoint and
 the fallbacks instead of always starting at the endpoint; --no-spread goes
@@ -501,15 +501,15 @@ func parseProviders(args []string, spec map[string]bool) (*command, error) {
 		if sub == "add" {
 			v, ok := fs.val("wire")
 			if !ok {
-				return nil, usageFail(helpProviders, "providers add requires --wire <codex|antigravity|responses|chat|messages>")
+				return nil, usageFail(helpProviders, "providers add requires --wire <codex|antigravity|responses|chat|messages|gemini>")
 			}
 			if !validWire(v) {
-				return nil, usageFail(helpProviders, "unknown wire %q (want codex, antigravity, responses, chat, or messages)", v)
+				return nil, usageFail(helpProviders, "unknown wire %q (want codex, antigravity, responses, chat, messages, or gemini)", v)
 			}
 			cmd.wire = v
 		} else if v, ok := fs.val("wire"); ok {
 			if !validWire(v) {
-				return nil, usageFail(helpProviders, "unknown wire %q (want codex, antigravity, responses, chat, or messages)", v)
+				return nil, usageFail(helpProviders, "unknown wire %q (want codex, antigravity, responses, chat, messages, or gemini)", v)
 			}
 			cmd.wire = v
 		}
@@ -610,7 +610,7 @@ func parseProviders(args []string, spec map[string]bool) (*command, error) {
 
 func validWire(w string) bool {
 	switch w {
-	case "codex", "antigravity", "responses", "chat", "messages":
+	case "codex", "antigravity", "responses", "chat", "messages", "gemini":
 		return true
 	}
 	return false
