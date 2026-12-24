@@ -157,6 +157,7 @@ export function Dialog({
   readonly children: ReactNode
 }): JSX.Element {
   const panelRef = useRef<HTMLElement>(null)
+  const pressedVeilRef = useRef(false)
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -189,7 +190,17 @@ export function Dialog({
   }
 
   return createPortal(
-    <div className="dlg-veil" role="presentation" onClick={onClose}>
+    <div
+      className="dlg-veil"
+      role="presentation"
+      onMouseDown={(event) => {
+        pressedVeilRef.current = event.target === event.currentTarget
+      }}
+      onClick={() => {
+        // Selecting text and releasing outside the panel also ends in a click on the veil.
+        if (pressedVeilRef.current) onClose()
+      }}
+    >
       <section
         ref={panelRef}
         className={`dlg${wide ? ' dlg--wide' : ''}`}

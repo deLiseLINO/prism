@@ -89,7 +89,8 @@ type Model struct {
 	animationTicking     bool
 }
 
-var authProviders = []string{"codex", "antigravity", "cline"}
+// Cline sign-in is switched off (see clineLoginEnabled in internal/management).
+var authProviders = []string{"codex", "antigravity"}
 
 const defaultProviderFilter = "codex"
 

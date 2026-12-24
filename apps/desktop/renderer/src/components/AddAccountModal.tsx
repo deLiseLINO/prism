@@ -5,6 +5,7 @@ import { Dialog, DialogSection } from './Patterns'
 import { useTask, describeError } from '../useAsync'
 import { api, ApiError } from '../api'
 import { bridge } from '../bridge'
+import { CLINE_ENABLED } from '../wires'
 
 const POLL_INTERVAL_MS = 1_500
 
@@ -33,7 +34,7 @@ interface AuthSession {
 const LOGIN_PROVIDERS = [
   { id: 'codex', label: 'codex' },
   { id: 'antigravity', label: 'antigravity' },
-  { id: 'cline', label: 'cline' },
+  ...(CLINE_ENABLED ? [{ id: 'cline', label: 'cline' }] : []),
 ] as const
 
 export interface AddAccountModalProps {
@@ -47,7 +48,7 @@ export function AddAccountModal({
 }: AddAccountModalProps): JSX.Element {
   const [providerId, setProviderId] = useState<string>(LOGIN_PROVIDERS[0].id)
   const [session, setSession] = useState<AuthSession | null>(null)
-  const [pollFailure, setPollFailure] = useState<'expired' | 'interrupted' | null>(null)
+  const [interrupted, setInterrupted] = useState(false)
   const [copied, setCopied] = useState(false)
   const sessionRef = useRef<string | null>(null)
   const notifiedRef = useRef(false)
@@ -76,7 +77,7 @@ export function AddAccountModal({
       setSession((prev) =>
         prev !== null && prev.session === id ? { ...prev, state: status.state } : prev,
       )
-      setPollFailure(null)
+      setInterrupted(false)
       if (
         TERMINAL[status.state] &&
         (status.state === 'complete' || status.state === 'authorized') &&
@@ -87,14 +88,14 @@ export function AddAccountModal({
       }
     } catch (error: unknown) {
       if (sessionRef.current !== id) return
-      if (
+      const expired =
         error instanceof ApiError &&
         (error.code === 'session_expired' || error.code === 'unknown_session')
-      ) {
-        setPollFailure('expired')
-        return
-      }
-      setPollFailure('interrupted')
+      setInterrupted(!expired)
+      // A new session object schedules the next check, so one failed request does not end the login.
+      setSession((prev) =>
+        prev !== null && prev.session === id ? { ...prev, state: expired ? 'failed' : prev.state } : prev,
+      )
     }
   }
 
@@ -102,7 +103,7 @@ export function AddAccountModal({
     sessionRef.current = null
     notifiedRef.current = false
     setSession(null)
-    setPollFailure(null)
+    setInterrupted(false)
     setToast(null)
     setStarting(true)
     try {
@@ -125,7 +126,7 @@ export function AddAccountModal({
   function cancelLogin(): void {
     sessionRef.current = null
     setSession(null)
-    setPollFailure(null)
+    setInterrupted(false)
   }
 
   async function copyLink(): Promise<void> {
@@ -140,8 +141,7 @@ export function AddAccountModal({
   const approved =
     session !== null && (session.state === 'complete' || session.state === 'authorized')
   const failed =
-    pollFailure !== null ||
-    (session !== null && (session.state === 'failed' || session.state === 'unauthorized'))
+    session !== null && (session.state === 'failed' || session.state === 'unauthorized')
 
   return (
     <Dialog
@@ -266,6 +266,11 @@ export function AddAccountModal({
               automatically until it finishes.
             </p>
           )}
+          {interrupted ? (
+            <p className="note" role="status">
+              Could not check the login. Trying again…
+            </p>
+          ) : null}
         </DialogSection>
       ) : null}
       {approved ? (
@@ -275,7 +280,7 @@ export function AddAccountModal({
           </Banner>
         </DialogSection>
       ) : null}
-      {failed && !approved ? (
+      {failed ? (
         <DialogSection>
           <Banner tone="error" title="Authorization failed">
             Start a new login to retry.
