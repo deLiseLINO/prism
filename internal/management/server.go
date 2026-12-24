@@ -1588,12 +1588,20 @@ func (s *Server) resolveAuthProvider(raw string) account.ProviderID {
 	return account.ProviderID(match)
 }
 
+// clineLoginEnabled switches new Cline sign-ins. Stored accounts keep working either way.
+const clineLoginEnabled = false
+
 func (s *Server) authStart(w http.ResponseWriter, r *http.Request) {
 	if s.auth == nil {
 		writeError(w, http.StatusNotImplemented, "unsupported", "auth not configured")
 		return
 	}
-	start, err := s.auth.Start(r.Context(), s.resolveAuthProvider(r.PathValue("provider")))
+	id := s.resolveAuthProvider(r.PathValue("provider"))
+	if !clineLoginEnabled && (id == "cline" || s.cfg.Get().Config.Providers[string(id)].Wire == config.WireCline) {
+		writeError(w, http.StatusBadRequest, "login_disabled", "Cline sign-in is switched off")
+		return
+	}
+	start, err := s.auth.Start(r.Context(), id)
 	if err != nil {
 		writeAuthError(w, err)
 		return

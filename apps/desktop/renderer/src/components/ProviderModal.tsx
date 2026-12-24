@@ -6,7 +6,7 @@ import { useTask, describeError } from '../useAsync'
 import { ApiError, api } from '../api'
 import { currentHost } from '../ActiveHost'
 import { EditConflict, editProvider, mergeField, saveConfig, withProvider } from '../configEdits'
-import { WIRE_OPTIONS, wireLabel } from '../wires'
+import { WIRE_CHOICES, wireLabel } from '../wires'
 import { RenameChanges, useRenameDraft } from './ProviderRename'
 
 const BASE_URL_WIRES: readonly string[] = ['responses', 'messages', 'chat', 'google']
@@ -139,11 +139,11 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
         </Field>
         <div className="field">
           <span className="dlg__field-label">Wire</span>
-          {existing !== null && WIRE_OPTIONS.every((w) => w.value !== wire) ? (
+          {existing !== null && WIRE_CHOICES.every((w) => w.value !== wire) ? (
             <span className="badge badge--muted num">{wireLabel(existing.wire)}</span>
           ) : (
             <div className="seg seg--wrap" role="group" aria-label="Provider wire">
-              {WIRE_OPTIONS.map((option) => (
+              {WIRE_CHOICES.map((option) => (
                 <button
                   key={option.value}
                   type="button"
@@ -157,7 +157,7 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
             </div>
           )}
           <select id="prov-wire" className="sr-only" value={wire} onChange={(e) => setWire(e.target.value)} tabIndex={-1} aria-hidden="true">
-            {WIRE_OPTIONS.map((option) => (
+            {WIRE_CHOICES.map((option) => (
               <option key={option.value} value={option.value}>{option.label}</option>
             ))}
           </select>

@@ -4,7 +4,7 @@ The Accounts view opens an `Add account` modal. It starts a real OAuth browser f
 
 ## Sub-features
 
-- Provider picker. A `Provider` segmented group (`role=group`, `aria-label="Login provider"`) with `.msm-seg-btn` buttons `codex`, `antigravity`, `cline`. `codex` is selected by default. The buttons are disabled while a session exists.
+- Provider picker. A `Provider` segmented group (`role=group`, `aria-label="Login provider"`) with `.msm-seg-btn` buttons `codex` and `antigravity`. `codex` is selected by default. The buttons are disabled while a session exists. Cline sign-in is switched off: the picker does not offer it and `POST /api/v1/auth/cline/start` answers 400 `login_disabled`. Stored Cline accounts keep working.
 - Start login. `POST /api/v1/auth/{provider}/start` returns `{session, url}` (plus `userCode` when the provider uses a device code) and binds a loopback listener. Codex binds 127.0.0.1:1455 (`/auth/callback`). Antigravity binds 127.0.0.1:51121 (`/callback`).
 - Header. A provider badge and, once a session exists, a state badge (`pending`, `complete`, `authorized`, `failed`, `unauthorized`).
 - Pending state. The body shows `Complete the login in your browser. This window checks automatically until it finishes.` When the provider returns a user code it shows `Enter code <code> in the browser, then wait here.` instead. The footer holds `Cancel login`, `Copy link` (turns into `Copied` for 1.5s after writing the URL to the clipboard), and `Open in browser` (`window.prism.shell.openExternal`).

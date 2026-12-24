@@ -893,6 +893,17 @@ func TestAuthRoutesDelegate(t *testing.T) {
 	}
 }
 
+func TestClineSignInIsOff(t *testing.T) {
+	env := newEnv(t)
+	create := `{"id":"team","wire":"cline","expectedGeneration":0}`
+	if rec := env.do(t, http.MethodPost, "/api/v1/providers", create); rec.Code != http.StatusOK {
+		t.Fatalf("create status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	for _, provider := range []string{"cline", "team"} {
+		assertErrorBody(t, env.do(t, http.MethodPost, "/api/v1/auth/"+provider+"/start", ""), http.StatusBadRequest, "login_disabled")
+	}
+}
+
 func TestAuthRoutesWithoutSeam(t *testing.T) {
 	env := newEnv(t)
 	env.srv.auth = nil

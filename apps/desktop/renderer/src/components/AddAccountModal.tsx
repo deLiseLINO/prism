@@ -5,6 +5,7 @@ import { Dialog, DialogSection } from './Patterns'
 import { useTask, describeError } from '../useAsync'
 import { api, ApiError } from '../api'
 import { bridge } from '../bridge'
+import { CLINE_ENABLED } from '../wires'
 
 const POLL_INTERVAL_MS = 1_500
 
@@ -33,7 +34,7 @@ interface AuthSession {
 const LOGIN_PROVIDERS = [
   { id: 'codex', label: 'codex' },
   { id: 'antigravity', label: 'antigravity' },
-  { id: 'cline', label: 'cline' },
+  ...(CLINE_ENABLED ? [{ id: 'cline', label: 'cline' }] : []),
 ] as const
 
 export interface AddAccountModalProps {
