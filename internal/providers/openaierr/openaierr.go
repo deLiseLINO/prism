@@ -66,7 +66,7 @@ const (
 
 // Compatible servers rarely set the OpenAI error code; the message is the
 // only signal that the prompt did not fit.
-var contextOverflowText = regexp.MustCompile(`(?i)maximum context length|context[_ ](length|window)[^.]*(exceed|too long|overflow)|exceeds? the context (window|length|size)|prompt is too long|input is too long|reduce the length of the messages`)
+var contextOverflowText = regexp.MustCompile(`(?i)maximum context length|context[_ ](length|window)[^.]*(exceed|too long|overflow)|(exceed(s|ed)?|longer than|greater than) (the|max) ([a-z\x27]+ )?context (window|length|size)|prompt is too long|input is too long|reduce the length of the messages`)
 
 // ContextOverflow reports whether an upstream error message says the prompt
 // did not fit the model's context window.

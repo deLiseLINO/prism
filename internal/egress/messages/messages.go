@@ -603,7 +603,20 @@ func stopReason(s canon.Status, toolUse bool) string {
 	return "end_turn"
 }
 
+// overflowPrefix is how the Messages API words a prompt that does not fit.
+// Clients look for it to decide that the conversation has to be compacted.
+const overflowPrefix = "prompt is too long: "
+
 func messagesErrorWire(f canon.Failure) any {
+	// A 413 limits the body size, not the tokens; clients handle that status
+	// on their own.
+	if f.Reason == canon.FailContextLength && (f.Provider == nil || f.Provider.Status != http.StatusRequestEntityTooLarge) {
+		message := f.Message
+		if !strings.Contains(strings.ToLower(message), "prompt is too long") {
+			message = overflowPrefix + message
+		}
+		return errorWire{Type: "error", Error: errorBody{Type: failureErrorType(f.Reason), Message: message}}
+	}
 	if !f.HasProvider() {
 		return errorWire{Type: "error", Error: errorBody{Type: failureErrorType(f.Reason), Message: f.Message}}
 	}
