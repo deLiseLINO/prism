@@ -23,6 +23,7 @@ const configs = {
   pi: '.pi/agent/models.json',
   opencode: '.config/opencode/opencode.json',
   hermes: '.hermes/config.yaml',
+  antigravity: '.gemini/config/config.json',
 }
 const ids = Object.keys(configs)
 const sideFiles = {
@@ -81,7 +82,7 @@ async function seed() {
     writeFileSync(join(root, 'screenshot-fonts', name), bytes)
   }
   save('scope.json', {
-    checks: ['seven conflict badges before Apply', 'Review, Apply and Rollback confirmation cancellation without filesystem writes',
+    checks: ['eight conflict badges before Apply', 'Review, Apply and Rollback confirmation cancellation without filesystem writes',
       'current config, side file and metadata backups', 'healthy refreshed badges', 'exact claude and codex rollback baseline',
       'legacy claude router/model with loopback token and empty env journal'],
     inference: false, clientBinaryExecution: false, fonts: 'screenshot-only local files',
@@ -168,7 +169,7 @@ function navigate(view) {
     button.click()
     for (let n = 0; n < 150; n++) {
       if (document.querySelector('main h1')?.textContent.trim() === view &&
-        (view !== 'Integrations' || document.querySelectorAll('.int-item').length === 7)) return true
+        (view !== 'Integrations' || document.querySelectorAll('.int-item').length === 8)) return true
       await new Promise((done) => setTimeout(done, 100))
     }
     throw new Error(`${view} did not render`)
@@ -240,7 +241,7 @@ function snapshot() {
     if (stat.isDirectory()) for (const name of readdirSync(path).sort()) visit(join(path, name))
     else state[key].sha256 = hash(readFileSync(path))
   }
-  for (const path of ['.codex', '.grok', '.omp', '.claude', '.pi', '.config/opencode', '.hermes', '.prism/prism.json']) visit(join(root, path))
+  for (const path of ['.codex', '.grok', '.omp', '.claude', '.pi', '.config/opencode', '.hermes', '.gemini', '.prism/prism.json']) visit(join(root, path))
   return state
 }
 
@@ -336,7 +337,7 @@ function assertBinding(id) {
     assert.equal(settings.env.USER_SETTING, 'keep-current-value')
     assert.equal(JSON.parse(read(join(root, sideFiles.claude[0]))).baseUrl, baseURL)
   } else {
-    assert.ok(text.includes(`${baseURL}/v1`), `${id} config not reconnected to owned daemon`)
+    assert.ok(text.includes(id === 'antigravity' ? `"url": "${baseURL}"` : `${baseURL}/v1`), `${id} config not reconnected to owned daemon`)
     if (id === 'codex') {
       assert.ok(text.includes(`openai_base_url = "${baseURL}/v1"`), 'codex routing not rewritten')
       assert.ok(text.includes(`model_catalog_json = "${join(root, sideFiles.codex[0])}"`), 'codex catalog binding missing')
@@ -417,7 +418,7 @@ async function drive() {
   await screenshot('legacy-claude-recovered.png', 'claude')
   rollbackExact('claude', legacy, 'legacy-claude')
 
-  console.log('==> creating all seven configurations through rendered Apply')
+  console.log('==> creating all eight configurations through rendered Apply')
   for (const id of ids) {
     click(id, 'Apply')
     save(`${id}-initial-apply.json`, waitBadge(id, 'managed'))

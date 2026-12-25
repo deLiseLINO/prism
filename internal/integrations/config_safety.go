@@ -74,6 +74,12 @@ func inspectConfig(path string, text string) error {
 				return fmt.Errorf("%s: %s", path, read.Reason)
 			}
 		}
+	case base == "config.json":
+		for _, key := range []string{"gateway", "models"} {
+			if _, _, reason := jsonContainer(text, key, base); reason != "" {
+				return fmt.Errorf("%s: %s", path, reason)
+			}
+		}
 	case base == "gateway-models.json" || base == "prism-catalog.json":
 		root, err := parseJSONObject(text)
 		if err != nil || root == nil || !json.Valid([]byte(text)) {

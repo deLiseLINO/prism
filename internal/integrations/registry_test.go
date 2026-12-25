@@ -7,26 +7,28 @@ import (
 )
 
 type registryFixture struct {
-	codex    string
-	grok     string
-	omp      string
-	claude   string
-	pi       string
-	opencode string
-	hermes   string
+	codex       string
+	grok        string
+	omp         string
+	claude      string
+	pi          string
+	opencode    string
+	hermes      string
+	antigravity string
 }
 
 func newRegistryFixture(t *testing.T) registryFixture {
 	t.Helper()
 	dir := t.TempDir()
 	return registryFixture{
-		codex:    tempFile(t, dir, "codex.toml", userToml),
-		grok:     tempFile(t, dir, "grok.toml", userToml),
-		omp:      tempFile(t, dir, "models.yml", userModelYaml),
-		claude:   tempFile(t, dir, "settings.json", "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash\"\n    ]\n  }\n}\n"),
-		pi:       tempFile(t, dir, "pi-models.json", "{\n  \"providers\": {\n    \"acme-edge\": {\n      \"baseUrl\": \"http://127.0.0.1:9797/v1\",\n      \"api\": \"openai-completions\",\n      \"apiKey\": \"user-key\",\n      \"models\": []\n    }\n  }\n}\n"),
-		opencode: tempFile(t, dir, "opencode.json", opencodeUserSeed),
-		hermes:   tempFile(t, dir, "hermes-config.yaml", "model:\n  default: nous/ox-alpha\nproviders:\n  acme:\n    api: http://localhost:8080/v1\n    api_key: user-key\n    api_mode: chat_completions\n    discover_models: true\n"),
+		codex:       tempFile(t, dir, "codex.toml", userToml),
+		grok:        tempFile(t, dir, "grok.toml", userToml),
+		omp:         tempFile(t, dir, "models.yml", userModelYaml),
+		claude:      tempFile(t, dir, "settings.json", "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash\"\n    ]\n  }\n}\n"),
+		pi:          tempFile(t, dir, "pi-models.json", "{\n  \"providers\": {\n    \"acme-edge\": {\n      \"baseUrl\": \"http://127.0.0.1:9797/v1\",\n      \"api\": \"openai-completions\",\n      \"apiKey\": \"user-key\",\n      \"models\": []\n    }\n  }\n}\n"),
+		opencode:    tempFile(t, dir, "opencode.json", opencodeUserSeed),
+		hermes:      tempFile(t, dir, "hermes-config.yaml", "model:\n  default: nous/ox-alpha\nproviders:\n  acme:\n    api: http://localhost:8080/v1\n    api_key: user-key\n    api_mode: chat_completions\n    discover_models: true\n"),
+		antigravity: tempFile(t, dir, "config.json", "{\n  \"userSettings\": {\n    \"voiceSpeed\": 1.5\n  }\n}\n"),
 	}
 }
 
@@ -42,6 +44,7 @@ func wiredRegistry(f registryFixture) *Registry {
 		{NewPi(PiOptions{Port: testPort, Models: DefaultPrismModels, ConfigPath: f.pi})},
 		{NewOpencode(OpencodeOptions{Port: testPort, Models: DefaultPrismModels, ConfigPath: f.opencode})},
 		{NewHermes(HermesOptions{Port: testPort, Models: DefaultPrismModels, ConfigPath: f.hermes})},
+		{NewAntigravity(AntigravityOptions{Port: testPort, Models: DefaultPrismModels, ConfigPath: f.antigravity})},
 	}
 	for _, registration := range registrations {
 		if err := registry.Register(registration.module); err != nil {
@@ -95,13 +98,14 @@ func TestRegistryHonestTargetPaths(t *testing.T) {
 		t.Fatalf("status count: %d", len(statuses))
 	}
 	targets := map[ID]string{
-		Codex:    fixture.codex,
-		Grok:     fixture.grok,
-		Omp:      fixture.omp,
-		Claude:   fixture.claude,
-		Pi:       fixture.pi,
-		Opencode: fixture.opencode,
-		Hermes:   fixture.hermes,
+		Codex:       fixture.codex,
+		Grok:        fixture.grok,
+		Omp:         fixture.omp,
+		Claude:      fixture.claude,
+		Pi:          fixture.pi,
+		Opencode:    fixture.opencode,
+		Hermes:      fixture.hermes,
+		Antigravity: fixture.antigravity,
 	}
 	gotIDs := []string{}
 	for _, status := range statuses {
@@ -113,7 +117,7 @@ func TestRegistryHonestTargetPaths(t *testing.T) {
 			t.Errorf("%s target path: %+v", status.ID, status)
 		}
 	}
-	if strings.Join(gotIDs, ",") != "codex,grok,omp,claude,pi,opencode,hermes" {
+	if strings.Join(gotIDs, ",") != "codex,grok,omp,claude,pi,opencode,hermes,antigravity" {
 		t.Errorf("status order: %v", gotIDs)
 	}
 	if result := registry.Rollback(Codex); !result.OK {

@@ -23,6 +23,9 @@ func TestClientStateSurvivesChangesAndRestart(t *testing.T) {
 			if id == Pi || id == Opencode {
 				seed = "{\n  \"theme\": \"dark\",\n  \"providers\": {\n    \"prism\": {\n      \"baseUrl\": \"https://mock.invalid/v1\"\n    }\n  }\n}\n"
 			}
+			if id == Antigravity {
+				seed = "{\n  \"theme\": \"dark\",\n  \"gateway\": {\n    \"enabled\": true,\n    \"url\": \"https://mock.invalid\",\n    \"apiKey\": \"user-key\"\n  }\n}\n"
+			}
 			writeFileOrDie(t, path, seed)
 			models := []Model{{ID: "router/first", Name: "First", ContextWindow: 8000}}
 			makeModule := func(port int) Module {
@@ -39,6 +42,8 @@ func TestClientStateSurvivesChangesAndRestart(t *testing.T) {
 					return NewClaude(ClaudeOptions{ConfigPath: path, Port: port, Models: models})
 				case Pi:
 					return NewPi(PiOptions{ConfigPath: path, Port: port, Models: models})
+				case Antigravity:
+					return NewAntigravity(AntigravityOptions{ConfigPath: path, Port: port, Models: models})
 				default:
 					return NewOpencode(OpencodeOptions{ConfigPath: path, Port: port, Models: models})
 				}
@@ -178,6 +183,8 @@ func TestAllClientPreflightReadFailureLeavesDiskUntouched(t *testing.T) {
 				module = NewClaude(ClaudeOptions{ConfigPath: path, Port: testPort, Models: models})
 			case Pi:
 				module = NewPi(PiOptions{ConfigPath: path, Port: testPort, Models: models})
+			case Antigravity:
+				module = NewAntigravity(AntigravityOptions{ConfigPath: path, Port: testPort, Models: models})
 			default:
 				module = NewOpencode(OpencodeOptions{ConfigPath: path, Port: testPort, Models: models})
 			}

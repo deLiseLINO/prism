@@ -193,3 +193,13 @@ func HermesHome(env Env, home string) string {
 func HermesConfigPath(env Env, home string) string {
 	return filepath.Join(HermesHome(env, home), "config.yaml")
 }
+
+// AntigravityConfigPath is the settings file the desktop app and its CLI share.
+func AntigravityConfigPath(home string) string {
+	return filepath.Join(home, ".gemini", "config", "config.json")
+}
+
+// AntigravityDataDirs exist once the desktop app or the CLI has run.
+func AntigravityDataDirs(home string) []string {
+	return []string{filepath.Join(home, ".gemini", "antigravity"), filepath.Join(home, ".gemini", "antigravity-cli")}
+}

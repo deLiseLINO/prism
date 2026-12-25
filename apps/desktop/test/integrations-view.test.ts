@@ -55,9 +55,9 @@ describe('integration card row state', () => {
 
 describe('bulk targets', () => {
   it('keeps bulk actions within the visible agent set', () => {
-    const list = [status({ id: 'codex' }), status({ id: 'omp' }), status({ id: 'opencode' })]
-    expect(visibleIntegrations(list, false).map((s) => s.id)).toEqual(['omp', 'opencode'])
-    expect(applyTargets(visibleIntegrations(list, false)).map((s) => s.id)).toEqual(['omp', 'opencode'])
+    const list = [status({ id: 'codex' }), status({ id: 'omp' }), status({ id: 'opencode' }), status({ id: 'antigravity' })]
+    expect(visibleIntegrations(list, false).map((s) => s.id)).toEqual(['omp', 'opencode', 'antigravity'])
+    expect(applyTargets(visibleIntegrations(list, false)).map((s) => s.id)).toEqual(['omp', 'opencode', 'antigravity'])
     expect(visibleIntegrations(list, true)).toEqual(list)
   })
   it('apply targets installed non-managed cards and skips damaged and uninstalled ones', () => {
@@ -89,7 +89,7 @@ describe('bulk targets', () => {
 })
 
 describe('integration repair states', () => {
-  const clients: readonly IntegrationId[] = ['codex', 'grok', 'omp', 'claude', 'pi', 'opencode', 'hermes']
+  const clients: readonly IntegrationId[] = ['codex', 'grok', 'omp', 'claude', 'pi', 'opencode', 'hermes', 'antigravity']
 
   it.each(clients)('keeps %s journal conflicts above drift and out of both bulk actions', (id) => {
     const conflicted = status({ id, managed: true, drift: true, conflict: 'journal', detail: 'unsupported journal version' })

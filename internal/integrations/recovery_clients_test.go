@@ -23,6 +23,8 @@ func recoveryClient(id ID, path string, port int, io FileIO) Module {
 		return NewOpencode(OpencodeOptions{ConfigPath: path, Port: port, Models: models, IO: io})
 	case Hermes:
 		return NewHermes(HermesOptions{ConfigPath: path, Port: port, Models: models, IO: io})
+	case Antigravity:
+		return NewAntigravity(AntigravityOptions{ConfigPath: path, Port: port, Models: models, IO: io})
 	default:
 		panic("unsupported client")
 	}
@@ -42,6 +44,8 @@ func recoveryFixture(t *testing.T, id ID) (Module, string) {
 		name, seed = "opencode.jsonc", "{\n  // user setting\n  \"theme\": \"dark\"\n}\n"
 	case Hermes:
 		name, seed = "config.yaml", userModelYaml
+	case Antigravity:
+		name, seed = "config.json", "{\n  \"theme\": \"dark\"\n}\n"
 	}
 	path := tempFile(t, t.TempDir(), name, seed)
 	module := recoveryClient(id, path, testPort, nil)

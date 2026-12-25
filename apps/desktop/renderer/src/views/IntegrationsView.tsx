@@ -44,7 +44,7 @@ function journalDialogCopy(action: JournalAction, id: IntegrationId, fileName: s
   readonly note: string
   readonly confirmLabel: string
 } {
-  const fields = id === 'claude' ? 'Prism environment fields' : id === 'codex' ? 'Prism routing fields and managed fence' : 'Prism provider block'
+  const fields = id === 'claude' ? 'Prism environment fields' : id === 'codex' ? 'Prism routing fields and managed fence' : id === 'antigravity' ? 'Prism gateway and model list' : 'Prism provider block'
   if (action === 'apply') {
     return {
       title: `Reconnect ${fileName || id}?`,
@@ -79,7 +79,7 @@ export function rollbackTargets(list: readonly IntegrationStatus[]): readonly In
 }
 
 export function visibleIntegrations(list: readonly IntegrationStatus[], showOtherAgents: boolean): readonly IntegrationStatus[] {
-  return showOtherAgents ? list : list.filter((status) => status.id === 'omp' || status.id === 'opencode')
+  return showOtherAgents ? list : list.filter((status) => status.id === 'omp' || status.id === 'opencode' || status.id === 'antigravity')
 }
 
 const stateTone: Record<RowState, 'ok' | 'warn' | 'danger' | 'muted'> = {
@@ -224,7 +224,9 @@ function IntegrationCard({
             )}
             <span className="int-src">{needsRepair ? status.enabled ? 'auto-apply paused until repaired' : 'auto-apply off; repair needed' : status.endpoint ?? 'no endpoint reported'}</span>
           </div>
-          {agent !== undefined ? (
+          {status.id === 'antigravity' ? (
+            <span className="int-src">Restart Antigravity after Apply or Rollback. While applied, it lists only Prism models.</span>
+          ) : agent !== undefined ? (
             <InstallCell status={agent} onChanged={onChanged} />
           ) : (
             <span className="int-path int-path--empty">binary status unavailable</span>

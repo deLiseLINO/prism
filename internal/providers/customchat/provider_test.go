@@ -240,7 +240,6 @@ func TestUnsupportedCanonicalContentFailsPreDispatch(t *testing.T) {
 	}{
 		{"image in assistant message", canon.Request{Model: "m", Input: []canon.Item{canon.Message{Role: canon.RoleAssistant, Content: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}}}},
 		{"image in instructions", canon.Request{Model: "m", Instructions: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}},
-		{"image in tool result", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionOutput{CallID: "call", Output: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}}}},
 		{"function call without call id", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionCall{Name: "f"}}}},
 		{"tool result without call id", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionOutput{Output: []canon.Content{canon.TextContent{Text: "x"}}}}}},
 		{"allowed tool choice", canon.Request{Model: "m", ToolChoice: canon.ToolAllowed{Mode: canon.AllowedAuto, Tools: []canon.ToolName{"f"}}}},
@@ -1401,5 +1400,28 @@ func TestHTTP429ForwardsProviderError(t *testing.T) {
 	}
 	if events.TerminalCount() != 0 {
 		t.Fatalf("HTTP error must not emit TurnFailed from the runner")
+	}
+}
+
+func TestToolResultImagesFollowTheWholeRunOfResults(t *testing.T) {
+	image := canon.ImageContent{MIMEType: "image/png", Data: []byte{0x89, 0x50}}
+	req := canon.Request{Model: "m", Input: []canon.Item{
+		canon.FunctionCall{CallID: "a", Name: "f", Arguments: []byte(`{}`)},
+		canon.FunctionCall{CallID: "b", Name: "f", Arguments: []byte(`{}`)},
+		canon.FunctionOutput{CallID: "a", Output: []canon.Content{image}},
+		canon.FunctionOutput{CallID: "b", Output: []canon.Content{canon.TextContent{Text: "ok"}, image}},
+		canon.Message{Role: canon.RoleAssistant, Content: []canon.Content{canon.TextContent{Text: "seen"}}},
+	}}
+	up, err := New(staticKey, Options{}).buildUpstream(testTarget("https://example.com"), "sk-test", req, execution.Facts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wire = `{"type":"image_url","image_url":{"url":"data:image/png;base64,iVA="}}`
+	want := `{"role":"tool","content":"The result is an image, attached below.","tool_call_id":"a"},` +
+		`{"role":"tool","content":"ok","tool_call_id":"b"},` +
+		`{"role":"user","content":[{"type":"text","text":"Images from the tool results above:"},` + wire + `,` + wire + `]},` +
+		`{"role":"assistant","content":"seen"}`
+	if !strings.Contains(string(up.Body), want) {
+		t.Fatalf("body =\n%s", up.Body)
 	}
 }

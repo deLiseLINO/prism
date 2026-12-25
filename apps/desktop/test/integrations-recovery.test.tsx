@@ -68,7 +68,7 @@ function backupPaths(): string[] {
   return Array.from(card().querySelectorAll('.lrow-note .more dd')).map((node) => node.textContent ?? '')
 }
 
-const clients: readonly IntegrationId[] = ['codex', 'grok', 'omp', 'claude', 'pi', 'opencode', 'hermes']
+const clients: readonly IntegrationId[] = ['codex', 'grok', 'omp', 'claude', 'pi', 'opencode', 'hermes', 'antigravity']
 
 describe('confirmed integration recovery', () => {
   it.each(clients)('opens %s recovery directly, with the reported reason and client-specific consequences', async (id) => {
@@ -81,7 +81,7 @@ describe('confirmed integration recovery', () => {
     await click('Apply')
     expect(apply).not.toHaveBeenCalled()
     const dialog = card().querySelector('[role=alertdialog]')
-    expect(dialog?.textContent).toContain(id === 'claude' ? 'Prism environment fields' : id === 'codex' ? 'Prism routing fields and managed fence' : 'Prism provider block')
+    expect(dialog?.textContent).toContain(id === 'claude' ? 'Prism environment fields' : id === 'codex' ? 'Prism routing fields and managed fence' : id === 'antigravity' ? 'Prism gateway and model list' : 'Prism provider block')
     expect(dialog?.textContent).toContain('pre-reconnect state')
     expect(dialog?.textContent).toContain('not automatically restorable')
     expect(dialog?.textContent).toContain('separate copy')

@@ -15,6 +15,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/config"
 	ingresschat "github.com/deLiseLINO/prism/internal/ingress/chat"
+	ingressgemini "github.com/deLiseLINO/prism/internal/ingress/gemini"
 	ingressmessages "github.com/deLiseLINO/prism/internal/ingress/messages"
 	"github.com/deLiseLINO/prism/internal/ingress/responses"
 	"github.com/deLiseLINO/prism/internal/provider"
@@ -70,6 +71,7 @@ type Server struct {
 	ingressResponses *responses.Ingress
 	ingressChat      ingresschat.Ingress
 	ingressMessages  ingressmessages.Ingress
+	ingressGemini    ingressgemini.Ingress
 }
 
 const defaultQuotaGroup = account.QuotaGroup("default")
@@ -124,6 +126,7 @@ var routeMethods = map[string]string{
 	"/v1/models":                http.MethodGet,
 	"/v1/images/generations":    http.MethodPost,
 	"/v1/images/edits":          http.MethodPost,
+	"/v1beta/models":            http.MethodGet,
 }
 
 const maxRequestBodyBytes = 64 << 20
@@ -138,6 +141,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("POST /v1/images/generations", s.handleImageGenerations)
 	mux.HandleFunc("POST /v1/images/edits", s.handleImageEdits)
+	mux.HandleFunc("GET /v1beta/models", s.handleGeminiModels)
+	mux.HandleFunc("POST /v1beta/models/{call...}", s.handleGemini)
 	for path, method := range routeMethods {
 		mux.HandleFunc(path, methodNotAllowed(method))
 	}

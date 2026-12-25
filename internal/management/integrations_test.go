@@ -54,6 +54,7 @@ func registerSandbox(t *testing.T, registry *integrations.Registry, dir string) 
 	piPath := filepath.Join(dir, "pi", "models.json")
 	opencodePath := filepath.Join(dir, "opencode", "opencode.json")
 	hermesPath := filepath.Join(dir, "hermes", "config.yaml")
+	antigravityPath := filepath.Join(dir, "antigravity", "config.json")
 	registrations := []struct {
 		module integrations.Module
 	}{
@@ -64,6 +65,7 @@ func registerSandbox(t *testing.T, registry *integrations.Registry, dir string) 
 		{integrations.NewPi(integrations.PiOptions{Port: 8787, Models: integrations.DefaultPrismModels, ConfigPath: piPath})},
 		{integrations.NewOpencode(integrations.OpencodeOptions{Port: 8787, Models: integrations.DefaultPrismModels, ConfigPath: opencodePath})},
 		{integrations.NewHermes(integrations.HermesOptions{Port: 8787, Models: integrations.DefaultPrismModels, ConfigPath: hermesPath})},
+		{integrations.NewAntigravity(integrations.AntigravityOptions{Port: 8787, Models: integrations.DefaultPrismModels, ConfigPath: antigravityPath})},
 	}
 	for _, registration := range registrations {
 		if err := registry.Register(registration.module); err != nil {
@@ -90,10 +92,10 @@ func TestIntegrationsListStatus(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Integrations) != 7 {
-		t.Fatalf("expected 7 statuses, got %d", len(body.Integrations))
+	if len(body.Integrations) != 8 {
+		t.Fatalf("expected 8 statuses, got %d", len(body.Integrations))
 	}
-	for i, want := range []integrations.ID{integrations.Codex, integrations.Grok, integrations.Omp, integrations.Claude, integrations.Pi, integrations.Opencode, integrations.Hermes} {
+	for i, want := range []integrations.ID{integrations.Codex, integrations.Grok, integrations.Omp, integrations.Claude, integrations.Pi, integrations.Opencode, integrations.Hermes, integrations.Antigravity} {
 		if body.Integrations[i].ID != want {
 			t.Errorf("status %d id %s, want %s", i, body.Integrations[i].ID, want)
 		}

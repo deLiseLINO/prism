@@ -26,6 +26,7 @@ const (
 	ClientGrok
 	ClientOMP
 	ClientAnthropic
+	ClientAntigravity
 )
 
 type ForwardName uint8

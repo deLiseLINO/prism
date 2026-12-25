@@ -11,6 +11,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/egress"
 	egresschat "github.com/deLiseLINO/prism/internal/egress/chat"
+	egressgemini "github.com/deLiseLINO/prism/internal/egress/gemini"
 	egressmessages "github.com/deLiseLINO/prism/internal/egress/messages"
 	egressresponses "github.com/deLiseLINO/prism/internal/egress/responses"
 	"github.com/deLiseLINO/prism/internal/execution"
@@ -28,6 +29,7 @@ const (
 	protocolResponses protocol = iota + 1
 	protocolChat
 	protocolMessages
+	protocolGemini
 )
 
 func (p protocol) String() string {
@@ -36,6 +38,8 @@ func (p protocol) String() string {
 		return "responses"
 	case protocolChat:
 		return "chat"
+	case protocolGemini:
+		return "gemini"
 	default:
 		return "messages"
 	}
@@ -84,6 +88,14 @@ func (s *messagesSink) Flush() error                         { return s.e.Flush(
 func (s *messagesSink) Lifecycle() routing.ResponseLifecycle { return s.e.Lifecycle() }
 func (s *messagesSink) Close()                               { s.e.Close() }
 
+type geminiSink struct {
+	*egressgemini.Egress
+	header egress.ResponseHeader
+}
+
+func (s *geminiSink) Begin() error { return s.Egress.Begin(s.header) }
+func (s *geminiSink) Close()       {}
+
 type pipeline struct {
 	sink            streamSink
 	buffered        bool
@@ -104,12 +116,18 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	s.turn(w, r, protocolMessages)
 }
 
+func (s *Server) handleGemini(w http.ResponseWriter, r *http.Request) {
+	s.turn(w, r, protocolGemini)
+}
+
 func (s *Server) parse(proto protocol, r *http.Request) (canon.Request, execution.Facts, error) {
 	switch proto {
 	case protocolResponses:
 		return s.ingressResponses.Parse(r.Context(), r)
 	case protocolChat:
 		return s.ingressChat.Parse(r.Context(), r)
+	case protocolGemini:
+		return s.ingressGemini.Parse(r.Context(), r)
 	default:
 		return s.ingressMessages.Parse(r.Context(), r)
 	}
@@ -241,6 +259,8 @@ func (s *Server) newSink(w http.ResponseWriter, proto protocol, req canon.Reques
 		}
 		c := egresschat.New(w, req.Stream)
 		return &chatSink{c: c, header: egresschat.ResponseHeader{ID: id, Model: req.Model, CreatedAt: now}}
+	case protocolGemini:
+		return &geminiSink{Egress: egressgemini.New(w, req.Stream, failureStatus), header: egress.ResponseHeader{ID: id, Model: req.Model, CreatedAt: now}}
 	default:
 		if req.Stream {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -341,6 +361,8 @@ func (s *Server) writeParseError(w http.ResponseWriter, proto protocol, err erro
 			Type:    "invalid_request_error",
 			Code:    "invalid_request",
 		}})
+	case protocolGemini:
+		writeJSON(w, http.StatusBadRequest, egressgemini.ErrorBody(http.StatusBadRequest, err.Error()))
 	default:
 		var pe *ingressmessages.ParseError
 		if errors.As(err, &pe) {

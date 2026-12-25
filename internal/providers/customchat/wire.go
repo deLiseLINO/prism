@@ -194,7 +194,21 @@ func messagesFrom(req canon.Request) ([]message, error) {
 		}
 		out = append(out, message{Role: "system", Content: text})
 	}
+	// A tool message holds text only. Images of tool results follow in a user
+	// message, after the whole run of results: nothing may stand between them.
+	var images []contentPart
+	flushImages := func() {
+		if len(images) > 0 {
+			label := contentPart{Type: "text", Text: "Images from the tool results above:"}
+			out = append(out, message{Role: "user", Content: append([]contentPart{label}, images...)})
+			images = nil
+		}
+	}
 	for i := 0; i < len(req.Input); i++ {
+		switch req.Input[i].(type) {
+		case canon.FunctionCall, canon.CustomToolCall, canon.Message:
+			flushImages()
+		}
 		switch req.Input[i].(type) {
 		case canon.FunctionCall, canon.CustomToolCall:
 			calls, advanced, err := standaloneCalls(req.Input, i)
@@ -212,7 +226,7 @@ func messagesFrom(req canon.Request) ([]message, error) {
 			i += advanced
 		case canon.FunctionOutput:
 			output := req.Input[i].(canon.FunctionOutput)
-			text, err := toolOutputText(output.Output)
+			text, attached, err := toolOutput(output.Output)
 			if err != nil {
 				return nil, err
 			}
@@ -220,6 +234,7 @@ func messagesFrom(req canon.Request) ([]message, error) {
 				return nil, fmt.Errorf("customchat input: tool result is missing call id")
 			}
 			out = append(out, message{Role: "tool", Content: text, ToolCallID: string(output.CallID)})
+			images = append(images, attached...)
 		case canon.CustomToolOutput:
 			output := req.Input[i].(canon.CustomToolOutput)
 			if output.CallID == "" {
@@ -227,11 +242,13 @@ func messagesFrom(req canon.Request) ([]message, error) {
 			}
 			text := output.Output
 			if output.Content != nil {
+				var attached []contentPart
 				var err error
-				text, err = toolOutputText(output.Content)
+				text, attached, err = toolOutput(output.Content)
 				if err != nil {
 					return nil, err
 				}
+				images = append(images, attached...)
 			}
 			out = append(out, message{Role: "tool", Content: text, ToolCallID: string(output.CallID)})
 		case canon.CompactionMarker:
@@ -245,6 +262,7 @@ func messagesFrom(req canon.Request) ([]message, error) {
 			return nil, fmt.Errorf("customchat input: unsupported canonical item %T", req.Input[i])
 		}
 	}
+	flushImages()
 	return out, nil
 }
 
@@ -316,7 +334,7 @@ func contentFromContent(content []canon.Content) (any, error) {
 		case canon.TextContent:
 			parts = append(parts, contentPart{Type: "text", Text: p.Text})
 		case canon.ImageContent:
-			parts = append(parts, contentPart{Type: "image_url", ImageURL: &imageURL{URL: imageDataURL(p), Detail: p.Detail}})
+			parts = append(parts, imagePart(p))
 		default:
 			return nil, fmt.Errorf("customchat input: unsupported canonical content %T", c)
 		}
@@ -336,16 +354,28 @@ func textFromContent(content []canon.Content) (string, error) {
 	return strings.Join(texts, "\n\n"), nil
 }
 
-func toolOutputText(content []canon.Content) (string, error) {
+func toolOutput(content []canon.Content) (string, []contentPart, error) {
 	texts := make([]string, 0, len(content))
+	var images []contentPart
 	for _, c := range content {
-		t, ok := c.(canon.TextContent)
-		if !ok {
-			return "", fmt.Errorf("customchat input: tool result content %T is not representable in chat completions", c)
+		switch p := c.(type) {
+		case canon.TextContent:
+			texts = append(texts, p.Text)
+		case canon.ImageContent:
+			images = append(images, imagePart(p))
+		default:
+			return "", nil, fmt.Errorf("customchat input: tool result content %T is not representable in chat completions", c)
 		}
-		texts = append(texts, t.Text)
 	}
-	return strings.Join(texts, "\n\n"), nil
+	text := strings.Join(texts, "\n\n")
+	if text == "" && len(images) > 0 {
+		text = "The result is an image, attached below."
+	}
+	return text, images, nil
+}
+
+func imagePart(img canon.ImageContent) contentPart {
+	return contentPart{Type: "image_url", ImageURL: &imageURL{URL: imageDataURL(img), Detail: img.Detail}}
 }
 
 func imageDataURL(img canon.ImageContent) string {

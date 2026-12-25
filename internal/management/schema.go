@@ -593,6 +593,8 @@ func clientName(c execution.Client) string {
 		return "omp"
 	case execution.ClientAnthropic:
 		return "anthropic"
+	case execution.ClientAntigravity:
+		return "antigravity"
 	default:
 		return "unknown"
 	}

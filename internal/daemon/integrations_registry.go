@@ -31,5 +31,8 @@ func newIntegrationRegistry(port int, env integrations.Env, home string, modelsS
 	if err := registry.Register(integrations.NewHermes(integrations.HermesOptions{Port: port, Models: models, ModelsSource: modelsSrc, Env: env, Home: home})); err != nil {
 		return nil, nil, err
 	}
+	if err := registry.Register(integrations.NewAntigravity(integrations.AntigravityOptions{Port: port, Models: models, ModelsSource: modelsSrc, Home: home})); err != nil {
+		return nil, nil, err
+	}
 	return registry, codexIntegration, nil
 }

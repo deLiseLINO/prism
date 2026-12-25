@@ -10,9 +10,11 @@ const (
 	Pi       ID = "pi"
 	Opencode ID = "opencode"
 	Hermes   ID = "hermes"
+
+	Antigravity ID = "antigravity"
 )
 
-var IDs = []ID{Codex, Grok, Omp, Claude, Pi, Opencode, Hermes}
+var IDs = []ID{Codex, Grok, Omp, Claude, Pi, Opencode, Hermes, Antigravity}
 
 func ValidID(s string) (ID, bool) {
 	for _, id := range IDs {

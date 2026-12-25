@@ -1,4 +1,4 @@
-export type IntegrationId = 'codex' | 'grok' | 'omp' | 'claude' | 'pi' | 'opencode' | 'hermes'
+export type IntegrationId = 'codex' | 'grok' | 'omp' | 'claude' | 'pi' | 'opencode' | 'hermes' | 'antigravity'
 
 export interface IntegrationRequest {
   readonly id: IntegrationId

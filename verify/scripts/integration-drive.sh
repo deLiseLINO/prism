@@ -23,7 +23,7 @@ LEGACY="${PRISM_VERIFY_LEGACY:-0}"
 source "$REPO_ROOT/verify/scripts/owned-runtime.sh"
 verify_init integration-drive "$PORT" "$CDP_PORT"
 PRIVATE_WORK="$EVID_WORK"
-mkdir -p "$RUNDIR/.codex" "$RUNDIR/.grok" "$RUNDIR/.omp/agent" "$RUNDIR/.claude" "$RUNDIR/.pi/agent" "$RUNDIR/.config/opencode" "$RUNDIR/.hermes"
+mkdir -p "$RUNDIR/.codex" "$RUNDIR/.grok" "$RUNDIR/.omp/agent" "$RUNDIR/.claude" "$RUNDIR/.pi/agent" "$RUNDIR/.config/opencode" "$RUNDIR/.hermes" "$RUNDIR/.gemini/antigravity"
 
 if [ "$LIVE" = "1" ]; then
   SOURCE_STATE="${PRISM_VERIFY_STATE_DIR:-$REAL_HOME/.prism}"
@@ -173,7 +173,7 @@ verify_no_remount_rollback() {
 }
 
 echo "==> clicking Apply in the real UI"
-for ID in codex grok omp claude pi opencode hermes; do
+for ID in codex grok omp claude pi opencode hermes antigravity; do
   if ! click_apply "$ID" > "$PROOF_WORK/apply-$ID.json" 2>&1; then
     cdp_eval "document.querySelector('main')?.innerText" > "$PROOF_WORK/integrations-failure.json" 2>&1 || true
     cdp_eval "await window.prism.integrations.apply({id:'$ID'})" > "$PROOF_WORK/apply-$ID-diagnostic.json" 2>&1 || true
@@ -217,6 +217,13 @@ for (const id of ids) {
 }
 OPENCODE_CONFIG
 grep -q "api: http://127.0.0.1:$PORT/v1" "$RUNDIR/.hermes/config.yaml" || fail "Hermes config has no Prism api URL after UI Apply"
+node - "$RUNDIR/.gemini/config/config.json" "$PORT" <<'ANTIGRAVITY_CONFIG' || fail "Antigravity config is not usable after UI Apply"
+const config = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'))
+if (config.gateway?.url !== `http://127.0.0.1:${process.argv[3]}` || config.gateway.enabled !== true || config.gateway.wireProtocol !== 'genai') throw new Error('gateway does not point at the daemon')
+const list = config.models?.list ?? []
+if (!list.some((model) => model.modelId === config.models.defaultModelId)) throw new Error('default model is not listed')
+for (const model of list) if (!(model.maxOutputTokens > 0 && model.maxOutputTokens * 2 <= model.maxTokens)) throw new Error(`limits: ${model.modelId}`)
+ANTIGRAVITY_CONFIG
 grep -q "Managed by prism: Codex routes through the local prism proxy." "$RUNDIR/.codex/config.toml" || fail "Codex config has no prism routing marker after UI Apply"
 grep -q "openai_base_url = \"http://127.0.0.1:$PORT/v1\"" "$RUNDIR/.codex/config.toml" || fail "Codex config does not route the built-in openai provider at the daemon after UI Apply"
 grep -q "prism managed block" "$RUNDIR/.codex/config.toml" || fail "Codex managed block missing after UI Apply"
@@ -272,7 +279,7 @@ fi
 
 echo "==> clicking Rollback through the real UI and proving cards update in place"
 node "$REPO_ROOT/verify/scripts/cdp-screenshot.mjs" "$WS" "$PROOF_WORK/integrations-cards.png"
-for ID in codex grok omp claude pi opencode hermes; do
+for ID in codex grok omp claude pi opencode hermes antigravity; do
   verify_no_remount_rollback "$ID" || fail "UI Rollback remounted or animated the $ID card"
 done
 cdp_eval "document.querySelector('main')?.innerText" > "$PROOF_WORK/integrations-after-rollback.json"
