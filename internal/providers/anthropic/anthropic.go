@@ -176,10 +176,11 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return upstreamError(resp)
 	}
+	origin := signatureOrigin(&req.Target, req.Request.Model)
 	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "application/json" {
-		return r.streamDocument(provider.LiveBody(resp.Body, req.Progress), sink, freeform.NamesOf(req.Request.Tools))
+		return r.streamDocument(provider.LiveBody(resp.Body, req.Progress), sink, freeform.NamesOf(req.Request.Tools), origin)
 	}
-	return r.stream(provider.LiveBody(resp.Body, req.Progress), sink, freeform.NamesOf(req.Request.Tools))
+	return r.stream(provider.LiveBody(resp.Body, req.Progress), sink, freeform.NamesOf(req.Request.Tools), origin)
 }
 
 func (r *Runner) buildRequest(req provider.RunRequest) (*outbound, error) {

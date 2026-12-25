@@ -748,7 +748,7 @@ func (e *Egress) openItemWire(item canon.Item, kind, wireID, status string) (map
 			if _, ok := reasonenv.Decode(t.Signature); ok {
 				wire["encrypted_content"] = t.Signature
 			} else {
-				wire["encrypted_content"] = reasonenv.EncodeSignature(t.Signature, t.Content)
+				wire["encrypted_content"] = reasonenv.EncodeSignature("", t.Signature, t.Content)
 			}
 		}
 	case canon.FunctionCall:

@@ -6,6 +6,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/providers/gemini"
+	"github.com/deLiseLINO/prism/internal/reasonenv"
 )
 
 func TestResultsReachTheirCallsAcrossInterruptedTurns(t *testing.T) {
@@ -37,7 +38,7 @@ func TestResultsReachTheirCallsAcrossInterruptedTurns(t *testing.T) {
 		},
 		{
 			"thought between parallel calls",
-			[]canon.Item{call("c1"), canon.ReasoningItem{Content: "hm", Signature: testSignature}, call("c2"), result("c1"), result("c2")},
+			[]canon.Item{call("c1"), canon.ReasoningItem{Content: "hm", Signature: reasonenv.EncodeSignature("s", testSignature, "hm")}, call("c2"), result("c1"), result("c2")},
 			`[{"role":"model","parts":[` + c1 + `,{"text":"hm","thought":true,"thoughtSignature":"` + testSignature + `"},` + c2 + `]},{"role":"user","parts":[` + r1 + `,` + r2 + `]}]`,
 		},
 		{
@@ -52,7 +53,7 @@ func TestResultsReachTheirCallsAcrossInterruptedTurns(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, contents, err := gemini.BuildContents(nil, tc.items, gemini.ContentsOptions{Wire: "gemini", SignatureStore: "s"})
+			_, contents, err := gemini.BuildContents(nil, tc.items, gemini.ContentsOptions{Wire: "gemini", Origin: "s"})
 			if err != nil {
 				t.Fatal(err)
 			}

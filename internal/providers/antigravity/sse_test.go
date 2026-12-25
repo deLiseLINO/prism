@@ -20,7 +20,7 @@ func decodeFixture(t *testing.T, name string) []canon.Event {
 		t.Fatalf("read fixture: %v", err)
 	}
 	var events []canon.Event
-	err = DecodeStream(strings.NewReader(string(data)+"\n"), func(e canon.Event) error {
+	err = DecodeStream(strings.NewReader(string(data)+"\n"), "gemini-3-pro", func(e canon.Event) error {
 		events = append(events, e)
 		return nil
 	}, nil)
@@ -163,7 +163,7 @@ func TestDecodeStreamToolCallFixture(t *testing.T) {
 	if string(finished.Arguments) != `{"city":"Paris"}` {
 		t.Fatalf("arguments = %s", finished.Arguments)
 	}
-	if finished.State.Store != "antigravity" || !gemini.LikelyRealSignature(finished.State.Key) {
+	if finished.State.Store != "antigravity/gemini-3-pro" || !gemini.LikelyRealSignature(finished.State.Key) {
 		t.Fatalf("thought signature must ride the call state: %+v", finished.State)
 	}
 	last := events[len(events)-1].(canon.TurnFinished)
@@ -184,7 +184,7 @@ func TestDecodeStreamOneTerminalInvariant(t *testing.T) {
 func TestDecodeStreamErrorFrame(t *testing.T) {
 	stream := "data: {\"error\":{\"message\":\"upstream boom\"}}\n\n"
 	var events []canon.Event
-	err := DecodeStream(strings.NewReader(stream), func(e canon.Event) error { events = append(events, e); return nil }, nil)
+	err := DecodeStream(strings.NewReader(stream), "gemini-3-pro", func(e canon.Event) error { events = append(events, e); return nil }, nil)
 	var re provider.RunError
 	if !errors.As(err, &re) || re.Kind != provider.TerminalEmitted {
 		t.Fatalf("DecodeStream: %v", err)
@@ -201,7 +201,7 @@ func TestDecodeStreamErrorFrame(t *testing.T) {
 func TestDecodeStreamMissingWrapper(t *testing.T) {
 	stream := "data: {\"candidates\":[]}\n\n"
 	var events []canon.Event
-	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
+	_ = DecodeStream(strings.NewReader(stream), "gemini-3-pro", func(e canon.Event) error {
 		events = append(events, e)
 		return nil
 	}, nil)
@@ -224,7 +224,7 @@ func lastTerminal(events []canon.Event) canon.Event {
 func TestDecodeStreamNoTerminalSignal(t *testing.T) {
 	stream := "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}}\n\n"
 	var events []canon.Event
-	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
+	_ = DecodeStream(strings.NewReader(stream), "gemini-3-pro", func(e canon.Event) error {
 		events = append(events, e)
 		return nil
 	}, nil)
@@ -259,7 +259,7 @@ func TestDecodeStreamEOFGate(t *testing.T) {
 		if strings.Contains(stream, "STOP") {
 			payload = strings.TrimSuffix(payload, "\n")
 		}
-		err := DecodeStream(strings.NewReader(payload), func(e canon.Event) error { events = append(events, e); return nil }, nil)
+		err := DecodeStream(strings.NewReader(payload), "gemini-3-pro", func(e canon.Event) error { events = append(events, e); return nil }, nil)
 		var re provider.RunError
 		if !errors.As(err, &re) || re.Kind != provider.TerminalEmitted || re.Class != provider.ClassTransport {
 			t.Fatalf("error = %v", err)
@@ -273,7 +273,7 @@ func TestDecodeStreamEOFGate(t *testing.T) {
 func TestDecodeStreamMalformedFrame(t *testing.T) {
 	stream := "data: {not json}\n\n"
 	var events []canon.Event
-	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
+	_ = DecodeStream(strings.NewReader(stream), "gemini-3-pro", func(e canon.Event) error {
 		events = append(events, e)
 		return nil
 	}, nil)
@@ -290,7 +290,7 @@ func TestDecodeStreamTruncatedToolTurn(t *testing.T) {
 	stream := "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"f\",\"args\":{}}}]}}]}}\n\n" +
 		"data: {\"response\":{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}}\n\n"
 	var events []canon.Event
-	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
+	_ = DecodeStream(strings.NewReader(stream), "gemini-3-pro", func(e canon.Event) error {
 		events = append(events, e)
 		return nil
 	}, nil)
@@ -323,7 +323,7 @@ func TestDecodeStreamFinishReasonMapping(t *testing.T) {
 		})
 		stream := "data: " + string(payload) + "\n\n"
 		var events []canon.Event
-		_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
+		_ = DecodeStream(strings.NewReader(stream), "gemini-3-pro", func(e canon.Event) error {
 			events = append(events, e)
 			return nil
 		}, nil)
@@ -388,7 +388,7 @@ func TestCustomToolTravelsAsFunction(t *testing.T) {
 		"usageMetadata": map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 1},
 	}})
 	var call canon.CustomToolCall
-	err := DecodeStream(strings.NewReader("data: "+string(frame)+"\n\n"), func(e canon.Event) error {
+	err := DecodeStream(strings.NewReader("data: "+string(frame)+"\n\n"), "gemini-3-pro", func(e canon.Event) error {
 		if f, ok := e.(canon.ItemFinished); ok {
 			call, _ = f.Item.(canon.CustomToolCall)
 		}

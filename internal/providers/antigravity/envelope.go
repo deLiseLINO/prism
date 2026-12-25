@@ -32,11 +32,9 @@ type ModelSelection struct {
 	Catalog ModelCatalog
 }
 
-var contentsOptions = gemini.ContentsOptions{Wire: "antigravity", SignatureStore: signatureStore, SignEveryCall: true}
-
 func BuildEnvelope(req canon.Request, project, requestID, sessionID string, selection ModelSelection) ([]byte, error) {
 	claude := isClaudeModel(string(req.Model))
-	system, contents, err := gemini.BuildContents(req.Instructions, callid.ForModel(req.Model, req.Input), contentsOptions)
+	system, contents, err := gemini.BuildContents(req.Instructions, callid.ForModel(req.Model, req.Input), gemini.ContentsOptions{Wire: "antigravity", Origin: signatureOrigin(req.Model), SignEveryCall: true})
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +99,13 @@ func BuildEnvelope(req canon.Request, project, requestID, sessionID string, sele
 		Request:     body,
 	}
 	return wirejson.Marshal(env)
+}
+
+// signatureOrigin names who issues and verifies the thought signatures of
+// model. The upstream serves several model families, and none of them takes
+// another's signature.
+func signatureOrigin(model canon.ModelID) string {
+	return "antigravity/" + string(model)
 }
 
 func isClaudeModel(model string) bool {

@@ -99,6 +99,7 @@ type openBlock struct {
 type streamState struct {
 	sink   provider.Sink
 	custom freeform.Names
+	origin string
 	store  *stateStore
 	log    *slog.Logger
 	msgID  string
@@ -173,9 +174,10 @@ func (u *wireUsage) canonUsage() canon.Usage {
 	return out
 }
 
-func (r *Runner) stream(body io.Reader, sink provider.Sink, custom freeform.Names) error {
+func (r *Runner) stream(body io.Reader, sink provider.Sink, custom freeform.Names, origin string) error {
 	state := &streamState{
 		custom: custom,
+		origin: origin,
 		sink:   sink,
 		store:  r.state,
 		log:    r.log,
@@ -478,6 +480,8 @@ func (s *streamState) finishBlock(open *openBlock) error {
 		signature := open.signature
 		if signature == "" {
 			signature = reasonenv.Encode(open.text.String())
+		} else if s.origin != "" {
+			signature = reasonenv.EncodeSignature(s.origin, signature, open.text.String())
 		}
 		s.store.put(string(open.itemID), []byte(signature))
 		item := canon.ReasoningItem{

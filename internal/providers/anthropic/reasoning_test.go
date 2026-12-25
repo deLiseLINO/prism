@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
@@ -76,5 +77,56 @@ func TestRedactedThinkingRoundTripOnWire(t *testing.T) {
 	}
 	if strings.Contains(body, `"type":"thinking"`) || strings.Contains(body, "introspect") {
 		t.Fatalf("text-only envelope must not be replayed: %s", body)
+	}
+}
+
+func TestThinkingSignaturesGoBackOnlyToTheVendorThatIssuedThem(t *testing.T) {
+	const kimi, claude = canon.ModelID("kimi-k3"), canon.ModelID("claude-opus-5-5")
+	runner := New(Options{})
+	issue := func(name string, model canon.ModelID) canon.ReasoningItem {
+		sink := &collectingSink{}
+		target := provider.Target{Provider: account.ProviderID(name)}
+		payload := strings.ReplaceAll(fullStreamPayload(), "sig-abc", realSignature)
+		if err := runner.stream(strings.NewReader(payload), sink, nil, signatureOrigin(&target, model)); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range sink.events {
+			if f, ok := ev.(canon.ItemFinished); ok {
+				if thought, ok := f.Item.(canon.ReasoningItem); ok {
+					// Clients send back the text and the signature only.
+					return canon.ReasoningItem{Content: thought.Content, Signature: thought.Signature}
+				}
+			}
+		}
+		t.Fatal("no thinking in the stream")
+		return canon.ReasoningItem{}
+	}
+	for _, tc := range []struct {
+		name     string
+		item     canon.ReasoningItem
+		provider string
+		model    canon.ModelID
+		want     bool
+	}{
+		{"claude to another host of claude", issue("a", claude), "b", claude, true},
+		{"vendor to itself", issue("moonshot", kimi), "moonshot", kimi, true},
+		{"vendor to another vendor on the same host", issue("gateway", kimi), "gateway", "glm-5", false},
+		{"vendor to claude", issue("moonshot", kimi), "a", claude, false},
+		{"vendor to another vendor", issue("moonshot", kimi), "zai", "glm-5", false},
+		{"google to claude", canon.ReasoningItem{Content: "x", Signature: reasonenv.EncodeSignature("gemini/g/gemini-3-pro", realSignature, "x")}, "a", claude, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := provider.Target{Provider: account.ProviderID(tc.provider)}
+			messages, _, err := runner.messagesFromItems([]canon.Item{tc.item}, signatureOrigin(&target, tc.model))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(messages) == 1; got != tc.want {
+				t.Fatalf("messages = %+v, want the thinking block sent: %t", messages, tc.want)
+			}
+			if tc.want && messages[0].Content[0].Signature != realSignature {
+				t.Fatalf("signature = %q, want the vendor's own", messages[0].Content[0].Signature)
+			}
+		})
 	}
 }

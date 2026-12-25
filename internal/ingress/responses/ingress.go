@@ -1086,7 +1086,7 @@ func (g *Ingress) reasoningItemFrom(m map[string]any, path string) (canon.Item, 
 			}
 		}
 		if env, ok := reasonenv.Decode(enc); ok {
-			if env.Sig != "" {
+			if env.Sig != "" && env.Org == "" {
 				item.Signature = env.Sig
 			} else {
 				item.Signature = enc

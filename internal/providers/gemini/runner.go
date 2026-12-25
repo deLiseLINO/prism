@@ -63,7 +63,7 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 			return invalidRequest(fmt.Errorf("apiKeyRef %q on provider %s resolved to an empty credential", req.Target.APIKeyRef, req.Target.Provider))
 		}
 	}
-	body, err := BuildRequest(req.Request, r.sigs.get, true)
+	body, err := BuildRequest(req.Request, signatureOrigin(req), r.sigs.get, true)
 	if err != nil {
 		return invalidRequest(err)
 	}
@@ -84,6 +84,12 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 		err = r.runOnce(ctx, req, u, key, body, sink)
 	}
 	return err
+}
+
+// signatureOrigin names who issues and verifies the thought signatures of a
+// run: one model behind one provider.
+func signatureOrigin(req provider.RunRequest) string {
+	return "gemini/" + string(req.Target.Provider) + "/" + string(req.Request.Model)
 }
 
 // streamArgsRefused is a 400 that names streamed call arguments.
@@ -131,28 +137,29 @@ func (r *Runner) runOnce(ctx context.Context, req provider.RunRequest, u, key st
 	if resp.StatusCode >= 300 {
 		return statusError(resp, body.ToolConfig != nil && body.ToolConfig.FunctionCallingConfig.StreamFunctionCallArguments)
 	}
+	origin := signatureOrigin(req)
 	emit := func(ev canon.Event) error {
 		if f, ok := ev.(canon.ItemFinished); ok {
 			switch call := f.Item.(type) {
 			case canon.FunctionCall:
-				r.remember(call.CallID, call.State)
+				r.remember(origin, call.CallID, call.State)
 			case canon.CustomToolCall:
-				r.remember(call.CallID, call.State)
+				r.remember(origin, call.CallID, call.State)
 			}
 		}
 		return sink.Emit(ev)
 	}
 	return DecodeStream(provider.LiveBody(resp.Body, req.Progress), emit, DecodeOptions{
-		Wire:           wireName,
-		SignatureStore: signatureStore,
-		NewCallID:      newCallID,
-		Custom:         freeform.NamesOf(req.Request.Tools),
+		Wire:      wireName,
+		Origin:    origin,
+		NewCallID: newCallID,
+		Custom:    freeform.NamesOf(req.Request.Tools),
 	})
 }
 
-func (r *Runner) remember(id canon.CallID, state canon.OpaqueRef) {
-	if state.Store == signatureStore {
-		r.sigs.put(id, state.Key)
+func (r *Runner) remember(origin string, id canon.CallID, state canon.OpaqueRef) {
+	if state.Store == origin {
+		r.sigs.put(origin, id, state.Key)
 	}
 }
 
@@ -216,50 +223,56 @@ func StreamURL(base, model string) string {
 }
 
 // signatureCache keeps the latest thought signatures of function calls by
-// call id. Chat Completions clients send calls back without them; a missed
+// origin and call id. Chat Completions clients send calls back without them; a missed
 // one falls back to the sentinel, which Google accepts.
 type signatureCache struct {
 	mu    sync.Mutex
 	cap   int
 	order *list.List
-	byID  map[canon.CallID]*list.Element
+	byKey map[signatureKey]*list.Element
+}
+
+type signatureKey struct {
+	origin string
+	id     canon.CallID
 }
 
 type signatureEntry struct {
-	id  canon.CallID
+	key signatureKey
 	sig string
 }
 
 func newSignatureCache(capacity int) *signatureCache {
-	return &signatureCache{cap: capacity, order: list.New(), byID: map[canon.CallID]*list.Element{}}
+	return &signatureCache{cap: capacity, order: list.New(), byKey: map[signatureKey]*list.Element{}}
 }
 
-func (c *signatureCache) get(id canon.CallID) string {
+func (c *signatureCache) get(origin string, id canon.CallID) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.byID[id]; ok {
+	if e, ok := c.byKey[signatureKey{origin, id}]; ok {
 		c.order.MoveToFront(e)
 		return e.Value.(*signatureEntry).sig
 	}
 	return ""
 }
 
-func (c *signatureCache) put(id canon.CallID, sig string) {
+func (c *signatureCache) put(origin string, id canon.CallID, sig string) {
 	if id == "" || sig == "" {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.byID[id]; ok {
+	key := signatureKey{origin, id}
+	if e, ok := c.byKey[key]; ok {
 		e.Value.(*signatureEntry).sig = sig
 		c.order.MoveToFront(e)
 		return
 	}
-	c.byID[id] = c.order.PushFront(&signatureEntry{id: id, sig: sig})
+	c.byKey[key] = c.order.PushFront(&signatureEntry{key: key, sig: sig})
 	for c.order.Len() > c.cap {
 		last := c.order.Back()
 		c.order.Remove(last)
-		delete(c.byID, last.Value.(*signatureEntry).id)
+		delete(c.byKey, last.Value.(*signatureEntry).key)
 	}
 }
 

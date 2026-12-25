@@ -8,9 +8,8 @@ import (
 )
 
 const (
-	wireName       = "google"
-	signatureStore = "gemini"
-	continueNudge  = "Continue."
+	wireName      = "google"
+	continueNudge = "Continue."
 )
 
 // safetyOff turns off every filter category a caller may set. With Google's
@@ -24,12 +23,12 @@ var safetyOff = []SafetySetting{
 }
 
 // BuildRequest translates a canonical request into a GenerateContentRequest.
-// signature returns the remembered thought signature of a call the client
-// sent back without one. streamArgs asks the model to stream call arguments.
-func BuildRequest(req canon.Request, signature func(canon.CallID) string, streamArgs bool) (Request, error) {
+// origin and signature are ContentsOptions.Origin and ContentsOptions.Signature.
+// streamArgs asks the model to stream call arguments.
+func BuildRequest(req canon.Request, origin string, signature func(string, canon.CallID) string, streamArgs bool) (Request, error) {
 	system, contents, err := BuildContents(req.Instructions, req.Input, ContentsOptions{
 		Wire:                 wireName,
-		SignatureStore:       signatureStore,
+		Origin:               origin,
 		Signature:            signature,
 		KeepLateInstructions: true,
 	})

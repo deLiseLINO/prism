@@ -17,6 +17,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/providers/gemini"
+	"github.com/deLiseLINO/prism/internal/reasonenv"
 )
 
 const testSignature = "CiQBjz1rX3NpZ25hdHVyZS1mb3ItYS10ZXN0LWNhbGw="
@@ -98,12 +99,12 @@ func userTurn(text string) canon.Request {
 
 func TestVerbosityLeavesTheRequestUnchanged(t *testing.T) {
 	req := userTurn("hi")
-	plain, err := gemini.BuildRequest(req, nil, false)
+	plain, err := gemini.BuildRequest(req, "", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Text.Verbosity = canon.VerbosityHigh
-	hinted, err := gemini.BuildRequest(req, nil, false)
+	hinted, err := gemini.BuildRequest(req, "", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,6 +347,57 @@ func TestCustomToolCallSurvivesARoundTrip(t *testing.T) {
 	}
 }
 
+func TestThoughtSignaturesGoBackOnlyToTheModelThatIssuedThem(t *testing.T) {
+	const claudeSignature = "EqoBCkYIBhgCKkCq1v2JQ0m8n3Xr7dUeYt5bLwPzHc9sAoFgKiVjNxTRe4MhDl6uZaWyB0Sp1QfGtCk2OvEnI8rXbJmHdLs3UwYa"
+	up := &upstream{respond: sse(`data: {"candidates":[{"content":{"parts":[{"text":"a thought","thought":true,"thoughtSignature":"` + testSignature + `"},{"functionCall":{"name":"todo","id":"c1","args":{}},"thoughtSignature":"` + testSignature + `"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}` + "\n\n")}
+	r, base := newRunner(t, up)
+	first, err := run(t, r, base, userTurn("go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issued canon.ReasoningItem
+	for _, ev := range first.events {
+		if f, ok := ev.(canon.ItemFinished); ok {
+			if thought, ok := f.Item.(canon.ReasoningItem); ok {
+				issued = thought
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		model   canon.ModelID
+		thought canon.ReasoningItem
+		want    []any
+	}{
+		{"same model", "gemini-test", issued, []any{testSignature, testSignature}},
+		{"another model", "gemini-other", issued, []any{gemini.SignatureSentinel}},
+		{"bare signature of another vendor", "gemini-third", canon.ReasoningItem{Content: "a thought", Signature: claudeSignature}, []any{gemini.SignatureSentinel}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := userTurn("go")
+			next.Model = tc.model
+			next.Input = append(next.Input, tc.thought,
+				canon.FunctionCall{CallID: "c1", Name: "todo", Arguments: []byte(`{}`)},
+				canon.FunctionOutput{CallID: "c1", Output: []canon.Content{canon.TextContent{Text: "ok"}}},
+			)
+			if _, err := run(t, r, base, next); err != nil {
+				t.Fatal(err)
+			}
+			var sigs []any
+			for _, c := range up.bodies[len(up.bodies)-1]["contents"].([]any) {
+				for _, p := range c.(map[string]any)["parts"].([]any) {
+					if sig := p.(map[string]any)["thoughtSignature"]; sig != nil {
+						sigs = append(sigs, sig)
+					}
+				}
+			}
+			if !reflect.DeepEqual(sigs, tc.want) {
+				t.Fatalf("signatures = %v, want %v", sigs, tc.want)
+			}
+		})
+	}
+}
+
 func TestRefusalsAreReplaySafeForTheNextProvider(t *testing.T) {
 	for _, tc := range []struct {
 		status int
@@ -426,7 +478,7 @@ func TestRequestCarriesEffortHistoryAndInstructionsAsSent(t *testing.T) {
 		req.Reasoning.Effort = tc.effort
 		req.Instructions = []canon.Content{canon.TextContent{Text: "system prompt"}}
 		req.Input = append(req.Input,
-			canon.ReasoningItem{Content: "thinking it over", Signature: testSignature},
+			canon.ReasoningItem{Content: "thinking it over", Signature: reasonenv.EncodeSignature("gemini/g/gemini-test", testSignature, "thinking it over")},
 			canon.Message{Role: canon.RoleAssistant, Content: []canon.Content{canon.TextContent{Text: "answer"}}},
 			canon.Message{Role: canon.RoleSystem, Content: []canon.Content{canon.TextContent{Text: "reminder"}}},
 		)
