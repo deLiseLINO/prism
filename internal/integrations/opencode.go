@@ -192,7 +192,7 @@ func opencodeManagedRead(content string) ManagedRead {
 		return jsonLeafToManagedRead(legacy)
 	}
 	if legacy.Endpoint == nil || modern.Endpoint == nil || *legacy.Endpoint != *modern.Endpoint {
-		return ManagedRead{Kind: ManagedDamaged, Reason: "prism: managed client generation endpoints disagree"}
+		return ManagedRead{Kind: ManagedDamaged, Reason: "The opencode config has a `prism` entry under both `provider` and `providers`, and they use different addresses. Delete both entries, then try again."}
 	}
 	return jsonLeafToManagedRead(legacy)
 }
@@ -247,8 +247,8 @@ func (o *OpencodeIntegration) ApplyForced() ApplyResult { return o.applyWith(tru
 
 func (o *OpencodeIntegration) applyWith(force bool) ApplyResult {
 	models, refusal := resolveModels(o.models, o.modelsSrc, o.id)
-	if refusal != "" {
-		return ApplyResult{OK: false, ID: o.id, Reason: refusal}
+	if refusal != nil {
+		return ToApplyResult(o.id, *refusal)
 	}
 	configPath := o.paths()
 	unlock := lockMutation(configPath)

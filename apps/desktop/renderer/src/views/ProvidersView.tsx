@@ -448,7 +448,7 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
           })}
         </div>
       ) : (
-        <p className="prov-models__empty">{needle === '' ? 'No models listed. Refresh from the provider or add one below.' : 'No models match the current filter.'}</p>
+        <p className="prov-models__empty">{needle === '' ? 'No models yet. Refresh the list or add a model below.' : 'No models match the current filter.'}</p>
       )}
       <div className="ctl-row prov-detail__add">
         <input
@@ -501,23 +501,23 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
       ) : null}
       <div className="prov-detail__notes">
         {task.error !== null ? (
-          <Banner tone="error" title="Mutation failed">
+          <Banner tone="error" title="Couldn’t save changes">
             {describeError(task.error)}
             {task.error instanceof EditConflict || (task.error instanceof ApiError && task.error.code === 'stale_generation') ? (
-              <Button tone="ghost" size="sm" onClick={onMutated}>Re-fetch configuration</Button>
+              <Button tone="ghost" size="sm" onClick={onMutated}>Reload settings</Button>
             ) : null}
           </Banner>
         ) : null}
         {toggleError !== null ? (
-          <Banner tone="error" title="Model toggle failed">
+          <Banner tone="error" title="Couldn’t change the model">
             {describeError(toggleError)}
-            <Button tone="ghost" size="sm" onClick={onMutated}>Re-fetch configuration</Button>
+            <Button tone="ghost" size="sm" onClick={onMutated}>Reload settings</Button>
           </Banner>
         ) : null}
         {syncError !== null ? (
-          <Banner tone="error" title="Model sync failed">
+          <Banner tone="error" title="Couldn’t refresh models">
             {describeError(syncError)}
-            <Button tone="ghost" size="sm" onClick={onMutated}>Re-fetch configuration</Button>
+            <Button tone="ghost" size="sm" onClick={onMutated}>Reload settings</Button>
           </Banner>
         ) : null}
       </div>
@@ -657,7 +657,7 @@ export function ProvidersView({ focus, onFocused, onConnectLink }: ProvidersView
           </>
         }
       />
-      {providerTask.error && <Banner tone="error" title="Provider change failed">{describeError(providerTask.error)}</Banner>}
+      {providerTask.error && <Banner tone="error" title="Couldn’t change the provider">{describeError(providerTask.error)}</Banner>}
       <AsyncBoundary<ProvidersViewData>
         state={providers.state}
         loadingLabel="Loading providers…"

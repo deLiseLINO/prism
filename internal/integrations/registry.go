@@ -28,10 +28,11 @@ type Registry struct {
 	mu      sync.Mutex
 	modules map[ID]Module
 	enabled func() map[ID]bool
+	refused map[ID]Refusal
 }
 
 func NewRegistry() *Registry {
-	return &Registry{modules: make(map[ID]Module)}
+	return &Registry{modules: make(map[ID]Module), refused: make(map[ID]Refusal)}
 }
 
 func (r *Registry) SetEnabledSource(src func() map[ID]bool) {
@@ -72,12 +73,17 @@ func (r *Registry) ApplyForced(id ID, force bool) ApplyResult {
 	if !ok {
 		return r.unregistered(id)
 	}
+	apply := module.Apply
 	if force {
 		if forced, ok := module.(ForcedModule); ok {
-			return forced.ApplyForced()
+			apply = forced.ApplyForced
 		}
 	}
-	return module.Apply()
+	result := apply()
+	if result.OK {
+		delete(r.refused, id)
+	}
+	return result
 }
 
 func (r *Registry) Rollback(id ID) ApplyResult {
@@ -114,20 +120,47 @@ func (r *Registry) ApplyEnabled() []ApplyResult {
 		if !enabled[id] {
 			continue
 		}
-		module, ok := r.modules[id]
-		if !ok {
-			continue
-		}
-		status := module.Status()
-		if status.Blocked || status.Conflict != "" {
-			refused = append(refused, ApplyResult{ID: id, Reason: status.Detail, Retryable: status.Conflict == ConflictJournal, Conflict: status.Conflict})
-			continue
-		}
-		if result := module.Apply(); !result.OK {
+		if result, ok := r.autoApplyLocked(id); ok && !result.OK {
 			refused = append(refused, result)
 		}
 	}
 	return refused
+}
+
+// AutoApply runs the automatic apply of one client that was just enabled, so
+// the next status already carries its outcome. A client that was turned off
+// again in the meantime stays untouched.
+func (r *Registry) AutoApply(id ID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.enabled == nil || !r.enabled()[id] {
+		return
+	}
+	r.autoApplyLocked(id)
+}
+
+// autoApplyLocked never forces: a blocked or conflicted config is reported
+// by its own status and stays untouched. It reports false for an
+// unregistered client.
+func (r *Registry) autoApplyLocked(id ID) (ApplyResult, bool) {
+	module, ok := r.modules[id]
+	if !ok {
+		return ApplyResult{}, false
+	}
+	delete(r.refused, id)
+	status := module.Status()
+	if status.Blocked || status.Conflict != "" {
+		return ApplyResult{ID: id, Reason: status.Detail, Retryable: status.Conflict == ConflictJournal, Conflict: status.Conflict}, true
+	}
+	result := module.Apply()
+	if !result.OK {
+		refusal := Refusal{Reason: result.Reason, Code: result.Code}
+		if result.Retryable && result.Conflict == "" {
+			refusal.Reason += " Apply it by hand to choose whether Prism replaces it."
+		}
+		r.refused[id] = refusal
+	}
+	return result, true
 }
 
 func (r *Registry) Status() []Status {
@@ -148,6 +181,9 @@ func (r *Registry) StatusOf(id ID) Status {
 	st := module.Status()
 	if r.enabled != nil && r.enabled()[id] {
 		st.Enabled = true
+		if refusal, ok := r.refused[id]; ok {
+			st.LastRefusal = &refusal
+		}
 	}
 	return st
 }

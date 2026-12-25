@@ -139,7 +139,7 @@ describe('auto sync on an installed machine', () => {
 
     await act(async () => row('edge').querySelector<HTMLElement>('.mach-sync')?.click())
 
-    expect(row('edge').querySelector('[role=alert]')?.textContent).toBe('stale_generation: config changed underneath')
+    expect(row('edge').querySelector('[role=alert]')?.textContent).toBe('config changed underneath')
     expect(row('edge').querySelector<HTMLInputElement>('.mach-sync input[type=checkbox]')?.checked).toBe(true)
   })
 

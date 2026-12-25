@@ -16,10 +16,10 @@ func (c *ClaudeIntegration) recoveryRemovalTransform(raw string) func(string) Co
 			Env map[string]string `json:"env"`
 		}
 		if err := json.Unmarshal([]byte(raw), &settings); err != nil {
-			return refusedTransform(fmt.Sprintf("prism: settings.json cannot be read: %v", err))
+			return refusedTransform(fmt.Sprintf("settings.json can't be read: %v. Fix the file, then try again.", err))
 		}
 		if settings.Env["ANTHROPIC_AUTH_TOKEN"] != prismApiKey {
-			return refusedTransform("prism: cannot identify managed env values; reconnect instead")
+			return refusedTransform("Prism can't tell which values in settings.json are its own. Apply again first, then roll back.")
 		}
 		keys := []string{"ANTHROPIC_AUTH_TOKEN"}
 		for _, e := range ClaudeEnvEntries(c.port, c.currentModels()) {

@@ -461,7 +461,7 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	if plan, ok := s.planner.Plan(counted.model); !ok || len(plan.Targets) == 0 {
 		writeJSON(w, http.StatusNotFound, messagesErrorEnvelope{Type: "error", Error: messagesErrorBody{
 			Type:    "not_found_error",
-			Message: fmt.Sprintf("no route for model %q", counted.model),
+			Message: routing.NoTargetMessage(counted.model, ok),
 		}})
 		return
 	}
@@ -680,7 +680,7 @@ func (s *Server) handleCompact(w http.ResponseWriter, r *http.Request) {
 	if !ok || len(plan.Targets) == 0 {
 		writeJSON(w, http.StatusNotFound, errorEnvelope{Error: errorObject{
 			Code:    "not_found",
-			Message: fmt.Sprintf("no route for model %q", req.Model),
+			Message: routing.NoTargetMessage(req.Model, ok),
 		}})
 		return
 	}

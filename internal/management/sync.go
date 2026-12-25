@@ -123,7 +123,7 @@ func (s *Server) syncConfigApply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, hostsync.ApplyResponse{Changed: true, Generation: updated.Generation})
 		return
 	}
-	writeError(w, http.StatusConflict, "stale_generation", "config kept changing while the sync was applied")
+	writeError(w, http.StatusConflict, "stale_generation", keptChanging)
 }
 
 func (s *Server) applyReplicas(ctx context.Context, w http.ResponseWriter, doc config.Document, replicas []hostsync.Replica) bool {

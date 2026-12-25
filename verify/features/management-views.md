@@ -7,7 +7,7 @@ The renderer's workflow views (Providers, Accounts/Usage, Stats, Logs, Integrati
 - Single bridge: `prism:management-request` IPC -> main-process `validateManagementCall` -> host routing -> fetch (10s timeout) -> `{ok, status, body|error}`. Network failure or timeout returns `{ok:false, status:0, error}`.
 - Path validation: safe segments only, no `.`/`..` traversal, non-empty query values, whitelisted query keys, safe `host` identifier (`^[A-Za-z0-9_.-]+$`). Validation runs in the main process, not preload.
 - View wiring: each view's user actions map 1:1 onto management routes (see the per-feature files for the endpoint map).
-- Error surfacing: `ApiError` carries the daemon `code`; views render `code: message` plus a `Re-fetch configuration` button on `stale_generation`. Non-daemon errors get code `unknown`.
+- Error surfacing: `ApiError` carries the daemon `code`; views render the message without it, plus a `Reload settings` button on `stale_generation`. The code stays in the response body and in error reports. Non-daemon errors get code `unknown`.
 - Trusted sender: every IPC handler rejects destroyed/null senders.
 
 ## How to get to it (user POV)
@@ -30,7 +30,7 @@ Negative bridge proof: a path outside `/api/v1/`, a query key outside the five a
 
 ## Gotchas
 
-- Generation CAS: config writes need the current `expectedGeneration` (409 `stale_generation`); the UI shows `Re-fetch configuration` on `stale_generation`. The account pause/resume/priority routes still exist in the API client and daemon (409 `stale_version`) but no view calls them. Account remove takes no CAS. Account pinning in the UI is a provider PUT with `pool.pinnedAccount`.
+- Generation CAS: config writes need the current `expectedGeneration` (409 `stale_generation`); the UI shows `Reload settings` on `stale_generation`. The account pause/resume/priority routes still exist in the API client and daemon (409 `stale_version`) but no view calls them. Account remove takes no CAS. Account pinning in the UI is a provider PUT with `pool.pinnedAccount`.
 - The CDP evaluator wraps expressions with a comma inside `(...)`: `'(window.location.hash = "#/providers", "ok")'` — plain assignment with `;` fails the wrapper.
 - Shell heredocs: `?` in an inline JS string can be glob-expanded by the shell; build the query string by concatenation.
 - Deleting a provider silently prunes its routes, aliases and combo targets. Read `/api/v1/routes` back to prove it.

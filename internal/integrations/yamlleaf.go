@@ -255,12 +255,12 @@ func scanProviderLeaf(text string, providerID string, fileLabel string, normaliz
 	lines := sourceLines(text)
 	for _, line := range lines {
 		if strings.HasPrefix(line.text, "\t") {
-			return patchContext{}, "prism: " + providerID + " patch refused — tab indentation in " + fileLabel + " is unsupported"
+			return patchContext{}, fileLabel + " is indented with tabs. Replace them with spaces, then try again."
 		}
 	}
 	providersIndex, refused, normalize := findTopLevelKey(lines, "providers")
 	if refused != "" {
-		return patchContext{}, "prism: " + providerID + " patch refused — " + refused
+		return patchContext{}, fileLabel + " " + refused
 	}
 	if normalize != "" && normalizeEmptyFlow {
 		lines, providersIndex = normalizeEmptyFlowContainer(lines, providersIndex)
@@ -274,10 +274,10 @@ func scanProviderLeaf(text string, providerID string, fileLabel string, normaliz
 	if childIndent != -1 {
 		start, end, flow, duplicate := findLeaf(lines, providersIndex, containerEnd, childIndent, providerID)
 		if flow {
-			return patchContext{}, "prism: " + providerID + " patch refused — " + providerID + " exists as a flow-style value"
+			return patchContext{}, fileLabel + " has the `" + providerID + "` provider written on one line. Put each of its settings on its own indented line, then try again."
 		}
 		if duplicate {
-			return patchContext{}, "prism: " + providerID + " patch refused — duplicate " + providerID + " keys under providers"
+			return patchContext{}, fileLabel + " lists the `" + providerID + "` provider more than once. Keep one, then try again."
 		}
 		leafStart, leafEnd = start, end
 	}
@@ -316,7 +316,8 @@ func joinLines(lines []sourceLine) string {
 }
 
 // findTopLevelKey returns the index of the single top-level `key:` block-map
-// line, or -1; a refused string names duplicates and flow-style values.
+// line, or -1; a refused string names duplicates and flow-style values and
+// reads on from the file name.
 // `providers: {}` is an empty flow mapping: no user bytes to preserve, so it is
 // reported as a recoverable rewrite to `key:` on its own line instead of a
 // refusal, letting the caller unblock the patch by normalizing that one line.
@@ -328,14 +329,14 @@ func findTopLevelKey(lines []sourceLine, key string) (int, string, string) {
 			continue
 		}
 		if index != -1 {
-			return -1, "duplicate top-level " + key + " keys", ""
+			return -1, "has more than one `" + key + "` section. Keep one, then try again.", ""
 		}
 		inline := strings.TrimSpace(line.text[len(key)+1:])
 		if inline != "" && !strings.HasPrefix(inline, "#") {
 			if inline == "{}" {
 				return position, "", "{}"
 			}
-			return -1, key + " is a flow-style value, not a block map", ""
+			return -1, "has `" + key + "` written on one line. Put `" + key + ":` on its own line with each provider indented below it, then try again.", ""
 		}
 		index = position
 	}

@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"path/filepath"
 	"sync"
 	"testing"
 )
@@ -82,6 +83,65 @@ func TestApplyEnabledCollectsRefusalsAndAppliesTheRest(t *testing.T) {
 	}
 	if codex.applyCount() != 1 || grok.applyCount() != 1 {
 		t.Fatalf("apply counts: codex=%d grok=%d", codex.applyCount(), grok.applyCount())
+	}
+}
+
+func TestStatusCarriesTheAutoApplyRefusalUntilItIsResolved(t *testing.T) {
+	enabled := map[ID]bool{Opencode: true}
+	var models []Model
+	r := NewRegistry()
+	module := NewOpencode(OpencodeOptions{
+		Port:         testPort,
+		ModelsSource: func() []Model { return models },
+		ConfigPath:   filepath.Join(t.TempDir(), "opencode.json"),
+	})
+	if err := r.Register(module); err != nil {
+		t.Fatal(err)
+	}
+	r.SetEnabledSource(func() map[ID]bool { return enabled })
+
+	r.AutoApply(Opencode)
+	refusal := r.StatusOf(Opencode).LastRefusal
+	if refusal == nil || refusal.Code != CodeNoModels || refusal.Reason == "" {
+		t.Fatalf("refusal after an apply without models: %+v", refusal)
+	}
+
+	enabled[Opencode] = false
+	if got := r.StatusOf(Opencode).LastRefusal; got != nil {
+		t.Fatalf("refusal reported while auto-apply is off: %+v", got)
+	}
+	models = []Model{{ID: "edge/model-a", Name: "edge/model-a"}}
+	r.AutoApply(Opencode)
+	if r.StatusOf(Opencode).Managed {
+		t.Fatal("auto-apply wrote the config of a client that is off")
+	}
+	enabled[Opencode] = true
+
+	if refused := r.ApplyEnabled(); len(refused) != 0 {
+		t.Fatalf("apply with a model: %+v", refused)
+	}
+	if got := r.StatusOf(Opencode); got.LastRefusal != nil || !got.Managed {
+		t.Fatalf("status after a working apply: %+v", got)
+	}
+}
+
+func TestManualApplyClearsTheAutoApplyRefusal(t *testing.T) {
+	module := &stubModule{id: Grok, refuse: true}
+	r := NewRegistry()
+	if err := r.Register(module); err != nil {
+		t.Fatal(err)
+	}
+	r.SetEnabledSource(func() map[ID]bool { return map[ID]bool{Grok: true} })
+	r.ApplyEnabled()
+	if r.StatusOf(Grok).LastRefusal == nil {
+		t.Fatal("the refusal is missing from the status")
+	}
+	module.refuse = false
+	if result := r.Apply(Grok); !result.OK {
+		t.Fatalf("manual apply: %+v", result)
+	}
+	if got := r.StatusOf(Grok).LastRefusal; got != nil {
+		t.Fatalf("refusal outlived a working apply: %+v", got)
 	}
 }
 

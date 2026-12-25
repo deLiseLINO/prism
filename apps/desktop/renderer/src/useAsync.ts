@@ -103,16 +103,7 @@ export function useTask(): UseTaskResult {
   return { running, error, run }
 }
 
-interface CodedError {
-  readonly code?: unknown
-}
-
+// The window is Prism, so the name in front of a daemon message says nothing.
 export function describeError(err: Error): string {
-  if (typeof err === 'object' && err !== null && 'code' in err) {
-    const coded = err as unknown as CodedError
-    if (typeof coded.code === 'string') {
-      return `${coded.code}: ${err.message}`
-    }
-  }
-  return err.message
+  return err.message.replace(/^prism: /, '')
 }

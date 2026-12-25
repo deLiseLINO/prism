@@ -39,6 +39,7 @@ const (
 type WriteOutcome struct {
 	Kind      string
 	Reason    string
+	Code      string
 	Retryable bool
 	Conflict  string
 	Backup    string
@@ -121,14 +122,14 @@ func tomlString(value string) string {
 // not-managed refusal, never a pretend success.
 func ToRollbackResult(id ID, outcome WriteOutcome) ApplyResult {
 	if outcome.Kind == OutcomeUnchanged {
-		return ApplyResult{OK: false, ID: id, Reason: "prism: " + string(id) + " is not managed by prism; rollback left the file untouched"}
+		return ApplyResult{OK: false, ID: id, Reason: "Prism has no settings in the " + string(id) + " config, so there is nothing to roll back."}
 	}
 	return ToApplyResult(id, outcome)
 }
 
 func ToApplyResult(id ID, outcome WriteOutcome) ApplyResult {
 	if outcome.Kind == OutcomeRefused {
-		return ApplyResult{OK: false, ID: id, Reason: outcome.Reason, Retryable: outcome.Retryable, Conflict: outcome.Conflict, Backup: outcome.Backup, Backups: outcome.Backups}
+		return ApplyResult{OK: false, ID: id, Reason: outcome.Reason, Code: outcome.Code, Retryable: outcome.Retryable, Conflict: outcome.Conflict, Backup: outcome.Backup, Backups: outcome.Backups}
 	}
 	if outcome.Kind == OutcomeCrashed {
 		return ApplyResult{OK: false, ID: id, Reason: "prism: config write staged but not committed (crash simulation); recovery discards it"}

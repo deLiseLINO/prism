@@ -32,13 +32,6 @@ describe('integration card row state', () => {
     expect(rowState(status({ installed: false }))).toBe('uninstalled')
   })
 
-  it('derives damaged from the fence detail', () => {
-    expect(rowState(status({
-      managed: true,
-      detail: 'prism: managed fence is damaged (orphaned markers); apply refuses to guess the block extent',
-    }))).toBe('damaged')
-  })
-
   it('puts drift above managed', () => {
     expect(rowState(status({ managed: true, drift: true, endpoint: 'http://127.0.0.1:1/v1', detail: 'managed endpoint drifted' }))).toBe('drift')
   })
@@ -46,10 +39,6 @@ describe('integration card row state', () => {
   it('splits managed from unmanaged on installed clients', () => {
     expect(rowState(status({ managed: true, detail: 'managed by prism' }))).toBe('managed')
     expect(rowState(status({ managed: false }))).toBe('unmanaged')
-  })
-
-  it('does not mistake an ordinary fence mention for damage', () => {
-    expect(rowState(status({ managed: true, detail: 'managed by prism; fence intact' }))).toBe('managed')
   })
 })
 
@@ -60,22 +49,22 @@ describe('bulk targets', () => {
     expect(applyTargets(visibleIntegrations(list, false)).map((s) => s.id)).toEqual(['omp', 'opencode'])
     expect(visibleIntegrations(list, true)).toEqual(list)
   })
-  it('apply targets installed non-managed cards and skips damaged and uninstalled ones', () => {
+  it('apply targets installed non-managed cards and skips blocked and uninstalled ones', () => {
     const list = [
       status({ id: 'codex', managed: false }),
       status({ id: 'grok', managed: true, detail: 'managed by prism' }),
-      status({ id: 'omp', managed: true, detail: 'prism: managed fence is damaged (orphaned markers)' }),
+      status({ id: 'omp', managed: true, blocked: true }),
       status({ id: 'claude', installed: false }),
       status({ id: 'pi', managed: true, drift: true, endpoint: 'http://127.0.0.1:1/v1', detail: 'managed endpoint drifted' }),
     ]
     expect(applyTargets(list).map((s) => s.id)).toEqual(['codex', 'pi'])
   })
 
-  it('rollback targets managed cards and skips damaged and unmanaged ones', () => {
+  it('rollback targets managed cards and skips blocked and unmanaged ones', () => {
     const list = [
       status({ id: 'codex', managed: false }),
       status({ id: 'grok', managed: true, detail: 'managed by prism' }),
-      status({ id: 'omp', managed: true, detail: 'prism: managed fence is damaged (orphaned markers)' }),
+      status({ id: 'omp', managed: true, blocked: true }),
       status({ id: 'pi', managed: true, drift: true, endpoint: 'http://127.0.0.1:1/v1', detail: 'managed endpoint drifted' }),
       status({ id: 'claude', installed: false, managed: true }),
     ]
@@ -98,12 +87,9 @@ describe('integration repair states', () => {
     expect(rollbackTargets([conflicted])).toEqual([])
   })
 
-  it.each([
-    { blocked: true, detail: 'cannot read config: permission denied', expected: 'blocked' },
-    { detail: 'prism: managed fence is damaged', expected: 'damaged' },
-  ])('prioritizes $expected over installation, conflict and drift', ({ expected, ...problem }) => {
-    const row = status({ ...problem, installed: false, managed: true, conflict: 'journal', drift: true })
-    expect(rowState(row)).toBe(expected)
+  it('puts blocked above installation, conflict and drift', () => {
+    const row = status({ blocked: true, installed: false, managed: true, conflict: 'journal', drift: true })
+    expect(rowState(row)).toBe('blocked')
     expect(applyTargets([{ ...row, installed: true }])).toEqual([])
     expect(rollbackTargets([{ ...row, installed: true }])).toEqual([])
   })

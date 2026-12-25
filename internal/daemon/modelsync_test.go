@@ -173,8 +173,8 @@ func TestModelSyncerErrorsWithoutActiveAccount(t *testing.T) {
 	syncer := modelSyncer{pool: pool, refresher: &stubCreds{}}
 
 	_, err := syncer.RemoteModels(context.Background(), "codex", config.Provider{Wire: config.WireCodex})
-	if err == nil || !strings.Contains(err.Error(), "no active account") {
-		t.Fatalf("err = %v, want a no-active-account error", err)
+	if err == nil || !strings.Contains(err.Error(), "no account ready") {
+		t.Fatalf("err = %v, want a no-account error", err)
 	}
 }
 
@@ -199,8 +199,8 @@ func TestModelSyncerCustomWireStillUsesBaseURL(t *testing.T) {
 	}
 
 	_, err = syncer.RemoteModels(context.Background(), "custom", config.Provider{Wire: config.WireOpenAIChat})
-	if err == nil || !strings.Contains(err.Error(), "no baseURL") {
-		t.Fatalf("err = %v, want the baseURL error for custom wires", err)
+	if err == nil || !strings.Contains(err.Error(), "no address") {
+		t.Fatalf("err = %v, want the missing address error for custom wires", err)
 	}
 }
 

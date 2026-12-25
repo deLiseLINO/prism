@@ -462,7 +462,7 @@ curl -sf -X PUT -H 'Content-Type: application/json' \
   "http://127.0.0.1:$PORT/api/v1/providers/codex?expectedGeneration=$GEN" > "$PROOF_WORK/provider-codex-damage.json" || fail "provider codex damage-bump failed"
 AUTO_REFUSAL=
 for _ in $(seq 1 100); do
-  if tail -n +$((LOG_LINES_BEFORE + 1)) "$DAEMON_LOG" 2>/dev/null | grep -q 'auto-apply grok: prism:'; then AUTO_REFUSAL=1; break; fi
+  if tail -n +$((LOG_LINES_BEFORE + 1)) "$DAEMON_LOG" 2>/dev/null | grep -q 'auto-apply grok: '; then AUTO_REFUSAL=1; break; fi
   sleep 0.2
 done
 [ -n "$AUTO_REFUSAL" ] || fail "auto-apply never logged a refusal for the damaged grok fence"
@@ -478,7 +478,7 @@ cdp_eval "await (async () => {
   back.click()
   for (let i = 0; i < 40; i++) {
     const card = [...document.querySelectorAll('.int-item')].find((node) => node.querySelector('.lrow__title > span:first-child')?.textContent.trim() === 'grok')
-    if (card?.querySelector('.lrow__title .chip')?.textContent.trim() === 'damaged') return {id: 'grok', state: 'damaged'}
+    if (card?.querySelector('.lrow__title .chip')?.textContent.trim() === 'Can’t edit') return {id: 'grok', state: 'blocked'}
     await sleep(100)
   }
   throw new Error('grok card never rendered damaged')

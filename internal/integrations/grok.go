@@ -298,7 +298,7 @@ func grokTransform(models []Model, port int, force, currentBaseline bool) func(c
 				for i, alias := range collisions {
 					parts[i] = "[model." + alias + "]"
 				}
-				return forceableTransform("prism: grok apply refused — emitted " + strings.Join(parts, ", ") + " collides with a user-owned model table outside the prism fence")
+				return forceableTransform("config.toml already has your own " + strings.Join(parts, ", ") + ".")
 			}
 		}
 		if !currentBaseline {
@@ -320,7 +320,7 @@ func grokRollbackTransform() func(current string) ConfigTransform {
 	return func(current string) ConfigTransform {
 		lookup := FindFencedRegion(current, GrokFence)
 		if lookup.Kind == FencedOrphaned {
-			return refusedTransform(DamagedFenceRollback)
+			return refusedTransform(DamagedFence)
 		}
 		renames := parseGrokRenamesJournal(current)
 		next, changed := RemoveFencedBlock(current, GrokFence)
@@ -335,7 +335,7 @@ func grokRollbackTransform() func(current string) ConfigTransform {
 func grokRecoveryRollbackTransform() func(current string) ConfigTransform {
 	return func(current string) ConfigTransform {
 		if FindFencedRegion(current, GrokFence).Kind == FencedOrphaned {
-			return refusedTransform(DamagedFenceRollback)
+			return refusedTransform(DamagedFence)
 		}
 		next, changed := RemoveFencedBlock(current, GrokFence)
 		return nextTransform(next, changed)
@@ -444,7 +444,7 @@ func grokManagedRead(content string) ManagedRead {
 	case FencedAbsent:
 		return ManagedRead{Kind: ManagedAbsent}
 	case FencedOrphaned:
-		return ManagedRead{Kind: ManagedDamaged, Reason: DamagedFenceApply}
+		return ManagedRead{Kind: ManagedDamaged, Reason: DamagedFence}
 	}
 	endpoint, ok := ParseTomlStringField(lookup.Region.Inner, "base_url")
 	if !ok {
@@ -463,8 +463,8 @@ func WriteGrokConfigForced(options GrokOptions) WriteOutcome {
 
 func writeGrokConfig(options GrokOptions, force bool) WriteOutcome {
 	models, refusal := resolveModels(options.Models, options.ModelsSource, Grok)
-	if refusal != "" {
-		return WriteOutcome{Kind: OutcomeRefused, Reason: refusal}
+	if refusal != nil {
+		return *refusal
 	}
 	io := withLocalIO(options.IO)
 	unlock := lockMutation(options.ConfigPath)

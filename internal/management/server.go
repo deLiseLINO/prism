@@ -591,7 +591,7 @@ func (s *Server) providersSyncModels(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := s.syncModelsLatest(r.Context(), id)
 	if errors.Is(err, config.ErrStaleGeneration) {
-		writeError(w, http.StatusConflict, "stale_generation", "config kept changing while the models were synced")
+		writeError(w, http.StatusConflict, "stale_generation", keptChanging)
 		return
 	}
 	if err != nil {
@@ -1320,7 +1320,7 @@ func (s *Server) accountPriority(w http.ResponseWriter, r *http.Request) {
 func (s *Server) refuseReplica(w http.ResponseWriter, id account.AccountID) bool {
 	for _, a := range s.pool.Snapshot().Accounts {
 		if a.ID == id && a.Origin == account.OriginMain {
-			writeError(w, http.StatusConflict, "managed_by_main", account.ErrManagedByMain.Error())
+			writeError(w, http.StatusConflict, "managed_by_main", "This account is managed on the main machine. Change it there.")
 			return true
 		}
 	}
@@ -1649,17 +1649,17 @@ func writeAuthError(w http.ResponseWriter, err error) {
 	case errors.Is(err, auth.ErrUnknownProvider):
 		writeError(w, http.StatusBadRequest, "unknown_provider", "unknown auth provider")
 	case errors.Is(err, auth.ErrUnknownSession):
-		writeError(w, http.StatusBadRequest, "unknown_session", "unknown or consumed auth session")
+		writeError(w, http.StatusBadRequest, "unknown_session", "This sign-in is no longer active. Start a new one.")
 	case errors.Is(err, auth.ErrStateMismatch):
 		writeError(w, http.StatusBadRequest, "state_mismatch", "callback state mismatch")
 	case errors.Is(err, auth.ErrSessionExpired):
-		writeError(w, http.StatusBadRequest, "session_expired", "auth session expired")
+		writeError(w, http.StatusBadRequest, "session_expired", "This sign-in expired. Start a new one.")
 	case errors.Is(err, auth.ErrInvalidCallback):
 		writeError(w, http.StatusBadRequest, "invalid_callback", "callback missing code")
 	case errors.Is(err, auth.ErrLoopbackBind):
-		writeError(w, http.StatusServiceUnavailable, "loopback_unavailable", "callback port is occupied or unavailable")
+		writeError(w, http.StatusServiceUnavailable, "loopback_unavailable", "Another program uses the port the sign-in needs. Close it, then try again.")
 	case errors.Is(err, auth.ErrAuthFailed):
-		writeError(w, http.StatusBadGateway, "auth_failed", "authentication failed")
+		writeError(w, http.StatusBadGateway, "auth_failed", "The provider did not accept the sign-in. Start a new one.")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal", "internal error")
 	}
@@ -1764,10 +1764,13 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
+// keptChanging answers a write that lost every retry to another change.
+const keptChanging = "The settings kept changing, so nothing was saved. Try again."
+
 func writeConfigError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, config.ErrStaleGeneration):
-		writeError(w, http.StatusConflict, "stale_generation", err.Error())
+		writeError(w, http.StatusConflict, "stale_generation", "The settings changed while you were saving, so nothing was saved. Reload them, then try again.")
 	case errors.Is(err, config.ErrCorrupt),
 		errors.Is(err, config.ErrUnknownWire),
 		errors.Is(err, config.ErrUnknownComboStrategy),
@@ -1802,7 +1805,7 @@ func writeMutationError(w http.ResponseWriter, err error) {
 func writeAccountError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, account.ErrStale):
-		writeError(w, http.StatusConflict, "stale_version", err.Error())
+		writeError(w, http.StatusConflict, "stale_version", "This account changed while you were saving, so nothing was saved. Reload, then try again.")
 	case errors.Is(err, account.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	default:

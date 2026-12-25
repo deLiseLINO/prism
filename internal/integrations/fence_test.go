@@ -121,7 +121,7 @@ func TestUpsertFencedBlockRewritesOwnRegion(t *testing.T) {
 func TestUpsertFencedBlockRefusesOrphaned(t *testing.T) {
 	damaged := userTOML + CodexFence.Begin + "\n[model_providers.stale]\n"
 	got := UpsertFencedBlock(damaged, CodexFence, prismBlockBody)
-	if got.Kind != "refused" || !strings.Contains(got.Reason, "damaged") {
+	if got.Kind != "refused" || got.Reason != DamagedFence {
 		t.Fatalf("expected damaged refusal, got %+v", got)
 	}
 }

@@ -221,7 +221,7 @@ func TestGrokCollisionRefusal(t *testing.T) {
 	userTable := "[model.prism-gpt-5-2-codex]\nmodel = \"gpt-5.2-codex\"\n"
 	configPath := tempFile(t, dir, "config.toml", userToml+"\n"+userTable)
 	outcome := WriteGrokConfig(GrokOptions{ConfigPath: configPath, Port: testPort, Models: grokTestModels})
-	if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "collides with a user-owned model table") {
+	if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "your own [model.") {
 		t.Fatalf("collision apply: %+v", outcome)
 	}
 	if !outcome.Retryable {

@@ -1312,7 +1312,7 @@ func TestIntegrationRefusalSurfacesVerbatim(t *testing.T) {
 	if code != exitRefused {
 		t.Fatalf("code=%d want %d stderr=%s", code, exitRefused, errOut)
 	}
-	if !strings.Contains(errOut, "not managed") {
+	if !strings.Contains(errOut, "nothing to roll back") {
 		t.Fatalf("refusal text: %q", errOut)
 	}
 }
@@ -1350,12 +1350,12 @@ func TestIntegrationApplyForceTakeoverThroughCLI(t *testing.T) {
 	if err := os.WriteFile(grokPath, []byte("# user configuration\ntop_setting = \"keep\"\n\n"+userTable), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := env.runCLI(t, "integrations", "apply", "grok")
+	code, out, errOut := env.runCLI(t, "integrations", "apply", "grok")
 	if code != exitRefused {
 		t.Fatalf("plain apply code=%d want %d stderr=%s", code, exitRefused, errOut)
 	}
-	if !strings.Contains(errOut, "--force") {
-		t.Fatalf("retryable refusal must name --force: %q", errOut)
+	if !strings.Contains(errOut, "--force") || out != "" {
+		t.Fatalf("a retryable refusal names --force once, on stderr: stdout=%q stderr=%q", out, errOut)
 	}
 	code, _, errOut = env.runCLI(t, "integrations", "apply", "grok", "--force")
 	if code != exitOK {

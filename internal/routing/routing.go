@@ -139,11 +139,8 @@ func (r *router) Turn(ctx context.Context, req canon.Request, f execution.Facts,
 
 func (r *router) turn(ctx context.Context, req canon.Request, f execution.Facts, lifecycle ResponseLifecycle, sink provider.Sink, j *requestlog.Turn) TurnResult {
 	plan, ok := r.planner.Plan(req.Model)
-	if !ok {
-		return turnFailed(canon.Failure{Reason: canon.FailNotFound, Message: fmt.Sprintf("routing: no plan for model %q", req.Model)}, 0, nil)
-	}
-	if len(plan.Targets) == 0 {
-		return turnFailed(canon.Failure{Reason: canon.FailNotFound, Message: fmt.Sprintf("routing: model %q has no enabled target", req.Model)}, 0, nil)
+	if !ok || len(plan.Targets) == 0 {
+		return turnFailed(canon.Failure{Reason: canon.FailNotFound, Message: NoTargetMessage(req.Model, ok)}, 0, nil)
 	}
 	policy := plan.Policy.withDefaults(len(plan.Targets))
 	attempts := 0
@@ -205,7 +202,7 @@ func (r *router) turn(ctx context.Context, req canon.Request, f execution.Facts,
 					targetSwitches++
 					continue
 				}
-				return resolve(fail(canon.Failure{Reason: canon.FailAccountUnavailable, Message: err.Error()}))
+				return resolve(fail(canon.Failure{Reason: canon.FailAccountUnavailable, Message: noAccountMessage(target.Provider, err)}))
 			}
 			return resolve(fail(canon.Failure{Reason: canon.FailUnknown, Message: fmt.Sprintf("routing: acquire failed: %v", err)}))
 		}

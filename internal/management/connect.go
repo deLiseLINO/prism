@@ -57,7 +57,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, ConnectResponse{Applied: true, Generation: updated.Generation, Plan: plan, Provider: &v, Warning: warning})
 		return
 	}
-	writeError(w, http.StatusConflict, "stale_generation", "config kept changing while the link was applied")
+	writeError(w, http.StatusConflict, "stale_generation", keptChanging)
 }
 
 // discoverConnected fills the model list of a provider created from a link

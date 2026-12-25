@@ -841,13 +841,15 @@ func (c *command) runIntegrationsAction(ctx context.Context, rt *cliRuntime, p p
 		return err
 	}
 	if !res.OK {
-		// Refusal reason surfaces verbatim; typed exit code. A retryable
-		// conflict names the confirmed re-run so scripts can branch on it.
-		if perr := p.integrationApply(res, action); perr != nil {
-			return perr
+		// The reason goes to stderr with the exit code; stdout carries only
+		// the --json body.
+		if p.json {
+			if perr := p.printJSON(res); perr != nil {
+				return perr
+			}
 		}
 		if res.Retryable && !c.force {
-			return exitErr(exitRefused, "%s refused: %s (re-run with --force to take over after confirmation)", action, res.Reason)
+			return exitErr(exitRefused, "%s refused: %s\nTo continue anyway, re-run with --force. Prism saves a copy of what it replaces.", action, res.Reason)
 		}
 		return exitErr(exitRefused, "%s refused: %s", action, res.Reason)
 	}

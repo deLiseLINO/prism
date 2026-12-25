@@ -45,10 +45,10 @@ func classify(err error) error {
 		return err
 	}
 	switch {
-	case ae.status == http.StatusConflict && ae.body.Error.Code == "already_exists":
-		return exitErr(exitConflict, "%s", ae.Error())
+	case ae.status == http.StatusConflict && strings.HasPrefix(ae.body.Error.Code, "stale_"):
+		return exitErr(exitConflict, "the settings changed since your last read, so nothing was saved; re-run the command")
 	case ae.status == http.StatusConflict:
-		return exitErr(exitConflict, "%s (configuration changed since your last read; re-run the command to pick up the new generation)", ae.Error())
+		return exitErr(exitConflict, "%s", ae.Error())
 	case ae.status >= 400 && ae.status < 500 && ae.body.Error.Code == "refused":
 		return exitErr(exitRefused, "%s", ae.Error())
 	case ae.status >= 500:
