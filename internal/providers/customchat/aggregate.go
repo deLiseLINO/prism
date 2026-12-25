@@ -27,21 +27,24 @@ type aggregateChoice struct {
 
 type aggregateMessage struct {
 	Role             string              `json:"role"`
-	Content          *string             `json:"content"`
+	Content          any                 `json:"content"`
 	ReasoningContent string              `json:"reasoning_content"`
 	Reasoning        string              `json:"reasoning"`
 	ReasoningText    string              `json:"reasoning_text"`
 	ToolCalls        []aggregateToolCall `json:"tool_calls"`
 }
 
-func (m aggregateMessage) reasoningText() string {
+func (m aggregateMessage) reasoningText(parts string) string {
 	if m.ReasoningContent != "" {
 		return m.ReasoningContent
 	}
 	if m.Reasoning != "" {
 		return m.Reasoning
 	}
-	return m.ReasoningText
+	if m.ReasoningText != "" {
+		return m.ReasoningText
+	}
+	return parts
 }
 
 type aggregateToolCall struct {
@@ -97,6 +100,10 @@ func (r *Runner) runAggregate(body io.Reader, sink provider.Sink, custom customT
 	if choice.Index != 0 {
 		return runError(provider.Retryable, provider.ClassTransport, true, true, 0, errors.New("customchat: choice index must be zero"))
 	}
+	thinking, content, err := contentText(choice.Message.Content)
+	if err != nil {
+		return runError(provider.Retryable, provider.ClassTransport, true, true, 0, fmt.Errorf("customchat: %w", err))
+	}
 	usage, err := decodeChatUsage(payload.Usage)
 	if err != nil {
 		return runError(provider.Retryable, provider.ClassTransport, true, true, 0, err)
@@ -131,7 +138,7 @@ func (r *Runner) runAggregate(body io.Reader, sink provider.Sink, custom customT
 	if responseID == "" {
 		responseID = "assistant"
 	}
-	if reasoning := choice.Message.reasoningText(); reasoning != "" {
+	if reasoning := choice.Message.reasoningText(thinking); reasoning != "" {
 		item := canon.ReasoningItem{ID: canon.ItemID(responseID + "-reasoning"), Content: reasoning}
 		if err := emit(canon.ItemStarted{Item: item}); err != nil {
 			return err
@@ -140,16 +147,16 @@ func (r *Runner) runAggregate(body io.Reader, sink provider.Sink, custom customT
 			return err
 		}
 	}
-	if choice.Message.Content != nil && *choice.Message.Content != "" {
+	if content != "" {
 		msg := canon.Message{
 			ID:      canon.ItemID(responseID),
 			Role:    canon.RoleAssistant,
-			Content: []canon.Content{canon.TextContent{Text: *choice.Message.Content}},
+			Content: []canon.Content{canon.TextContent{Text: content}},
 		}
 		if err := emit(canon.ItemStarted{Item: msg}); err != nil {
 			return err
 		}
-		if err := emit(canon.TextDelta{ItemID: msg.ID, Text: *choice.Message.Content}); err != nil {
+		if err := emit(canon.TextDelta{ItemID: msg.ID, Text: content}); err != nil {
 			return err
 		}
 		if err := emit(canon.ItemFinished{Item: msg}); err != nil {
