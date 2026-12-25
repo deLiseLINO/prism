@@ -213,9 +213,6 @@ func (r *Runner) render(request canon.Request, target *provider.Target, streamin
 
 func (r *Runner) buildWireRequest(request canon.Request, target *provider.Target, streaming bool) (*wireRequest, error) {
 	outputLimit := target.MaxOutputTokens
-	if request.Text.Verbosity != 0 && request.Text.Verbosity != canon.VerbosityDefault {
-		return nil, errors.New("anthropic: text verbosity is not representable on this wire")
-	}
 	messages, folded, err := r.messagesFromItems(request.Input)
 	if err != nil {
 		return nil, err

@@ -517,3 +517,18 @@ func TestCodexCatalogOffersOnlyDeclaredEfforts(t *testing.T) {
 		t.Errorf("configured default lost: %q", defaults["r/top"])
 	}
 }
+
+func TestCodexCatalogOffersVerbosityOnlyWhereTheWireHasIt(t *testing.T) {
+	var catalog struct{ Models []map[string]any }
+	raw := RenderCodexCatalog([]Model{{ID: "r/gpt"}, {ID: "r/claude", NoVerbosity: true}})
+	if err := json.Unmarshal([]byte(raw), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if m := catalog.Models[0]; m["support_verbosity"] != true || m["default_verbosity"] != "low" {
+		t.Errorf("model with verbosity: %v, %v", m["support_verbosity"], m["default_verbosity"])
+	}
+	m := catalog.Models[1]
+	if _, ok := m["default_verbosity"]; ok || m["support_verbosity"] != false {
+		t.Errorf("model without verbosity: %v, %v", m["support_verbosity"], m["default_verbosity"])
+	}
+}

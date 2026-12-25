@@ -39,6 +39,26 @@ func TestEnvelopeKeyOrderAndValues(t *testing.T) {
 	}
 }
 
+func TestEnvelopeIgnoresVerbosity(t *testing.T) {
+	for _, model := range []canon.ModelID{"gemini-3.7-flash", "claude-sonnet-4-6"} {
+		req := baseRequest()
+		req.Model = model
+		req.Input = []canon.Item{textMessage(canon.RoleUser, "Hi")}
+		plain, err := BuildEnvelope(req, "p", "r", "-1", ModelSelection{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Text.Verbosity = canon.VerbosityHigh
+		hinted, err := BuildEnvelope(req, "p", "r", "-1", ModelSelection{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(hinted) != string(plain) {
+			t.Fatalf("%s: envelope = %s, want %s", model, hinted, plain)
+		}
+	}
+}
+
 func TestEnvelopeFieldOrdering(t *testing.T) {
 	req := baseRequest()
 	req.Input = []canon.Item{textMessage(canon.RoleUser, "Hi")}

@@ -475,8 +475,12 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 					DefaultReasoningEffort: config.DefaultReasoningEffort(efforts),
 					Cost:                   integrationCost(snap.Config.ResolveCost(id, model)),
 				}
-				if snap.Config.ResolveWire(id, model) == config.WireAnthropicMessages {
+				switch snap.Config.ResolveWire(id, model) {
+				case config.WireAnthropicMessages:
 					entry.API = "anthropic-messages"
+					entry.NoVerbosity = true
+				case config.WireGoogle, config.WireAntigravity:
+					entry.NoVerbosity = true
 				}
 				out = append(out, entry)
 			}
