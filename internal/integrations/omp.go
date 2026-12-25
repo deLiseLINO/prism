@@ -13,6 +13,9 @@ type OmpOptions struct {
 	// ImageModelsSource lists the image generation models written beside the
 	// chat models; nil writes none.
 	ImageModelsSource func() []Model
+	// LayoutSource tells how the config presents the providers; nil keeps
+	// the shared one.
+	LayoutSource      func() Layout
 	AgentDir          string
 	ModelsPath        string
 	Env               Env
@@ -104,24 +107,36 @@ func writeOmpConfig(io FileIO, options OmpOptions, force bool) WriteOutcome {
 	if options.ImageModelsSource != nil {
 		spec.ImageModels = options.ImageModelsSource()
 	}
-	transform := func(current string) ConfigTransform {
+	shared := func(current string) ConfigTransform {
 		return toTransform(UpsertProviderLeaf(current, "prism", spec))
 	}
-	if force {
-		if err := inspectJournal(io, options.ModelsPath, nil); err != nil {
-			refusal := recoveryRefusal("omp apply", err)
-			if refusal.Conflict != ConflictJournal {
-				return refusal
+	config := ompProviderConfig(io, options.ModelsPath, "omp apply", options.Port)
+	return config.apply(layoutFrom(options.LayoutSource), shared, force, options.CrashBeforeRename)
+}
+
+// ompProviderConfig describes models.yml and the files beside it where omp
+// selects models: config.yml and the agent definitions.
+func ompProviderConfig(io FileIO, modelsPath, scope string, port int) providerConfig {
+	label := filepath.Base(modelsPath)
+	dir := filepath.Dir(modelsPath)
+	return providerConfig{
+		io: io, path: modelsPath, scope: scope,
+		providers: func(text string) ([]string, string) { return yamlProviderNames(text, label) },
+		upsert: func(text, name string, p LayoutProvider) ConfigTransform {
+			return fromYamlPatch(UpsertProviderLeaf(text, name, p.spec(port)))
+		},
+		remove: func(text, name string) ConfigTransform { return fromYamlPatch(RemoveProviderLeaf(text, name)) },
+		endpoint: func(text, name string) *string {
+			return ReadProviderLeaf(text, name).BaseURL
+		},
+		refs: func() ([]refFile, error) {
+			files, err := markdownRefFiles(io, filepath.Join(dir, "agents"))
+			for _, name := range []string{"config.yml", "config.yaml"} {
+				files = append(files, refFile{path: filepath.Join(dir, name), convert: convertYAMLRefs})
 			}
-			outcome, err := recoverRestorationUnlocked(io, options.ModelsPath, nil, nil, transform, nil, false)
-			return withRecoveryBackups(outcome, outcome, "omp apply", err)
-		}
+			return files, err
+		},
 	}
-	outcome, err := applyRestorationUnlocked(io, options.ModelsPath, transform, nil, options.CrashBeforeRename, nil)
-	if err != nil {
-		return recoveryRefusal("omp apply", err)
-	}
-	return outcome
 }
 
 func StripOmpConfig(io FileIO, modelsPath string) WriteOutcome {
@@ -131,24 +146,10 @@ func StripOmpConfig(io FileIO, modelsPath string) WriteOutcome {
 func stripOmpConfig(io FileIO, modelsPath string, force bool) WriteOutcome {
 	unlock := lockMutation(modelsPath)
 	defer unlock()
-	transform := func(current string) ConfigTransform {
+	shared := func(current string) ConfigTransform {
 		return toTransform(RemoveProviderLeaf(current, "prism"))
 	}
-	if force {
-		if err := inspectJournal(io, modelsPath, nil); err != nil {
-			refusal := recoveryRefusal("omp rollback", err)
-			if refusal.Conflict != ConflictJournal {
-				return refusal
-			}
-			outcome, err := recoverRestorationUnlocked(io, modelsPath, nil, nil, transform, nil, true)
-			return withRecoveryBackups(outcome, outcome, "omp rollback", err)
-		}
-	}
-	outcome, err := rollbackRestorationUnlocked(io, modelsPath, transform)
-	if err != nil {
-		return recoveryRefusal("omp rollback", err)
-	}
-	return outcome
+	return ompProviderConfig(io, modelsPath, "omp rollback", 0).rollback(shared, force)
 }
 
 func RecoverOmpConfig(io FileIO, modelsPath string) bool {
@@ -164,7 +165,7 @@ func (o *OmpIntegration) applyWith(force bool) ApplyResult {
 	if err != nil {
 		return ToApplyResult(o.id, recoveryRefusal("omp apply", err))
 	}
-	return ToApplyResult(o.id, writeOmpConfig(o.io, OmpOptions{ModelsPath: modelsPath, Port: o.port, Models: o.models, ModelsSource: o.modelsSrc, ImageModelsSource: o.imagesSrc}, force))
+	return ToApplyResult(o.id, writeOmpConfig(o.io, OmpOptions{ModelsPath: modelsPath, Port: o.port, Models: o.models, ModelsSource: o.modelsSrc, ImageModelsSource: o.imagesSrc, LayoutSource: o.options.LayoutSource}, force))
 }
 
 func (o *OmpIntegration) Status() Status {
@@ -179,6 +180,9 @@ func (o *OmpIntegration) Status() Status {
 		}
 		if !ok {
 			return ManagedRead{Kind: ManagedAbsent}
+		}
+		if read, ok := ompProviderConfig(o.io, path, "omp status", o.port).managed(content); ok {
+			return read
 		}
 		return ompManagedRead(content)
 	}, ProviderBaseUrl(o.port))

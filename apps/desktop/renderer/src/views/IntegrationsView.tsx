@@ -261,7 +261,7 @@ function IntegrationCard({
             ) : (
               <span className="int-path int-path--empty">no config path</span>
             )}
-            <span className="int-src">{needsRepair ? status.enabled ? 'auto-apply paused until repaired' : 'auto-apply off; repair needed' : status.endpoint ?? 'not connected'}</span>
+            <span className="int-src">{needsRepair ? status.enabled ? 'auto-apply paused until repaired' : 'auto-apply off; repair needed' : status.endpoint ?? (status.managed ? 'calls the providers directly' : 'not connected')}</span>
           </div>
           {agent !== undefined ? (
             <InstallCell status={agent} onChanged={onChanged} />

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,8 +35,31 @@ type durableBackupIO interface {
 	CreateBackup(path, content string) error
 }
 
+// markdownLister is implemented by transports that can list a directory.
+type markdownLister interface {
+	MarkdownFiles(dir string) ([]string, error)
+}
+
 // LocalIO is the local-disk FileIO.
 type LocalIO struct{}
+
+// MarkdownFiles lists the Markdown files under dir; a missing dir has none.
+func (LocalIO) MarkdownFiles(dir string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if path == dir && os.IsNotExist(err) {
+				return fs.SkipAll
+			}
+			return err
+		}
+		if !entry.IsDir() && strings.HasSuffix(path, ".md") {
+			out = append(out, path)
+		}
+		return nil
+	})
+	return out, err
+}
 
 func (LocalIO) CreateBackup(path, content string) error {
 	d, err := os.Open(filepath.Dir(path))
