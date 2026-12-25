@@ -636,7 +636,7 @@ func (s *Server) syncModels(ctx context.Context, snap config.Snapshot, id string
 		return config.Snapshot{}, &httpError{status: http.StatusBadGateway, code: "upstream", message: err.Error()}
 	}
 	doc := snap.Config
-	mergeListing(&doc, id, listing)
+	mergeListing(&doc, id, listing, nil)
 	return s.cfg.Update(doc, expected)
 }
 
@@ -669,26 +669,23 @@ const refreshMergeTries = 3
 
 // mergeRefresh lays listing over the current config of provider id. A
 // provider removed or pointed elsewhere since the listing keeps its config.
-func (s *Server) mergeRefresh(id, baseURL string, fetched ModelListing) (int, error) {
+func (s *Server) mergeRefresh(id, baseURL string, listing ModelListing) (int, error) {
 	snap := s.cfg.Get()
 	p, exists := snap.Config.Providers[id]
 	if !exists || p.BaseURL != baseURL {
 		return 0, nil
 	}
-	listing := fetched
-	listing.Models = slices.Clone(fetched.Models)
-	for _, model := range p.SyncedModels {
-		if !slices.ContainsFunc(listing.Models, func(row ListedModel) bool { return row.ID == model }) {
-			facts := p.Discovered[model]
-			listing.Models = append(listing.Models, ListedModel{ID: model, ContextWindow: facts.ContextWindow, MaxOutput: facts.MaxOutput, Image: facts.Image, Kind: facts.Kind})
-		}
+	kept := make([]ListedModel, len(p.SyncedModels))
+	for i, model := range p.SyncedModels {
+		facts := p.Discovered[model]
+		kept[i] = ListedModel{ID: model, ContextWindow: facts.ContextWindow, MaxOutput: facts.MaxOutput, Image: facts.Image, Kind: facts.Kind}
 	}
 	before, err := json.Marshal(snap.Config)
 	if err != nil {
 		return 0, err
 	}
 	doc := snap.Config
-	mergeListing(&doc, id, listing)
+	mergeListing(&doc, id, listing, kept)
 	after, err := json.Marshal(doc)
 	if err != nil {
 		return 0, err
@@ -703,8 +700,9 @@ func (s *Server) mergeRefresh(id, baseURL string, fetched ModelListing) (int, er
 }
 
 // mergeListing lays listing over provider id of doc. Models set by hand,
-// the ones outside SyncedModels, stay.
-func mergeListing(doc *config.Document, id string, listing ModelListing) {
+// the ones outside SyncedModels, stay, and so do the kept models the listing
+// does not name.
+func mergeListing(doc *config.Document, id string, listing ModelListing, kept []ListedModel) {
 	p := doc.Providers[id]
 	next := p
 	if next.Wire == config.WireAntigravity && listing.Catalog != nil {
@@ -722,7 +720,7 @@ func mergeListing(doc *config.Document, id string, listing ModelListing) {
 			next.ModelCatalogs = append(next.ModelCatalogs, c)
 		}
 	}
-	remote := listing.Models
+	remote := slices.Clone(listing.Models)
 	mergeMode := config.ModelModeLogical
 	rawNative := next.Wire == config.WireAntigravity && next.ModelMode == config.ModelModeRaw && listing.Catalog != nil
 	if rawNative {
@@ -730,6 +728,11 @@ func mergeListing(doc *config.Document, id string, listing ModelListing) {
 		remote = make([]ListedModel, len(listing.Catalog.RawModels))
 		for i, model := range listing.Catalog.RawModels {
 			remote[i] = ListedModel{ID: model}
+		}
+	}
+	for _, row := range kept {
+		if !slices.ContainsFunc(remote, func(listed ListedModel) bool { return listed.ID == row.ID }) {
+			remote = append(remote, row)
 		}
 	}
 	catalog := providerModelCatalog(next)
