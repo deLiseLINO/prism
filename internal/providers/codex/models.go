@@ -11,16 +11,23 @@ import (
 	"time"
 )
 
+// modelsClientVersion is sent as client_version. The backend leaves out models
+// that need a newer Codex client than the version it is told, so this value
+// stays above every real release.
+const modelsClientVersion = "999.0.0"
+
 func modelsURL(baseURL string) string {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = BaseURL
 	}
-	return strings.TrimRight(baseURL, "/") + "/models?client_version=0.0.0"
+	return strings.TrimRight(baseURL, "/") + "/models?client_version=" + modelsClientVersion
 }
 
 const modelsTimeout = 8 * time.Second
 
-const modelsMaxBytes = 512 << 10
+// modelsMaxBytes leaves room for a full listing: each model row carries its
+// instructions and takes up to about 80 KB.
+const modelsMaxBytes = 8 << 20
 
 // FetchModels lists the account's usable models from the Codex backend
 // models endpoint (the same one codex-rs hits: GET {base}/models with a
