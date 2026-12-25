@@ -105,7 +105,7 @@ func TestOnlyOmpAndOpencodeIntegrationsPublishImageModels(t *testing.T) {
 	home := t.TempDir()
 	chat := func() []integrations.Model { return []integrations.Model{{ID: "gw/chat-a", Name: "gw/chat-a"}} }
 	images := func() []integrations.Model { return []integrations.Model{{ID: "gw/img-model-a", Name: "gw/img-model-a"}} }
-	registry, _, err := newIntegrationRegistry(4101, integrations.Env{}, home, chat, images)
+	registry, _, err := newIntegrationRegistry(4101, integrations.Env{}, home, chat, images, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

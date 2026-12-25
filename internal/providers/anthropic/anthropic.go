@@ -95,6 +95,11 @@ func stripMessagesPath(base string) string {
 	return strings.TrimRight(trimmed, "/")
 }
 
+// APIBase is the versioned root of the API at base.
+func APIBase(base string) string {
+	return stripMessagesPath(base) + "/v1"
+}
+
 func messagesURL(base string) string {
 	return stripMessagesPath(base) + "/v1/messages"
 }

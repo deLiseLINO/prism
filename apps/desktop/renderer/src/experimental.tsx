@@ -6,9 +6,9 @@ import { api } from './api'
 const LEGACY_STORAGE_KEY = 'prism-experimental'
 const RETRY_MS = 2000
 
-export type ExperimentalFlag = 'remoteInstall' | 'agentActions' | 'visionSidecar' | 'otherAgents' | 'rcChannel'
+export type ExperimentalFlag = 'remoteInstall' | 'agentActions' | 'visionSidecar' | 'otherAgents' | 'rcChannel' | 'splitProviders' | 'directProviders'
 
-const FLAGS: readonly ExperimentalFlag[] = ['remoteInstall', 'agentActions', 'visionSidecar', 'otherAgents', 'rcChannel']
+const FLAGS: readonly ExperimentalFlag[] = ['remoteInstall', 'agentActions', 'visionSidecar', 'otherAgents', 'rcChannel', 'splitProviders', 'directProviders']
 
 export const EXPERIMENTAL_FLAGS: readonly { flag: ExperimentalFlag; label: string }[] = [
   {
@@ -31,11 +31,19 @@ export const EXPERIMENTAL_FLAGS: readonly { flag: ExperimentalFlag; label: strin
     flag: 'rcChannel',
     label: 'RC update channel',
   },
+  {
+    flag: 'splitProviders',
+    label: 'Separate providers in agents, through Prism',
+  },
+  {
+    flag: 'directProviders',
+    label: 'Separate providers in agents, bypassing Prism',
+  },
 ]
 
 type ExperimentalState = Record<ExperimentalFlag, boolean>
 
-const DISABLED: ExperimentalState = { remoteInstall: false, agentActions: false, visionSidecar: false, otherAgents: false, rcChannel: false }
+const DISABLED: ExperimentalState = { remoteInstall: false, agentActions: false, visionSidecar: false, otherAgents: false, rcChannel: false, splitProviders: false, directProviders: false }
 
 function fromStored(stored: Readonly<Record<string, unknown>>): ExperimentalState {
   const state = { ...DISABLED }

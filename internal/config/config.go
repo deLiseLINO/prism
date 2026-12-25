@@ -90,7 +90,7 @@ type Document struct {
 	// Anthropic target.
 	AutoPromptCache *bool `json:"autoPromptCache,omitempty"`
 	// Experimental holds the app's experimental flags that are on. They
-	// belong to this machine and stay out of host sync.
+	// belong to this machine; only the provider layout flags sync to hosts.
 	Experimental map[string]bool `json:"experimental,omitempty"`
 	// ProviderRenames is the append-only rename ledger; see ProviderRename.
 	ProviderRenames []ProviderRename `json:"providerRenames,omitempty"`
@@ -102,6 +102,15 @@ type Document struct {
 func (d Document) AutoPromptCacheEnabled() bool {
 	return d.AutoPromptCache == nil || *d.AutoPromptCache
 }
+
+// The experimental flags that change how client configs name the providers.
+const (
+	// FlagSplitProviders gives a client one provider per Prism provider.
+	FlagSplitProviders = "splitProviders"
+	// FlagDirectProviders does the same and points each one at its upstream,
+	// so requests bypass the daemon. It wins over FlagSplitProviders.
+	FlagDirectProviders = "directProviders"
+)
 
 type IntegrationSettings struct {
 	Enabled bool `json:"enabled"`

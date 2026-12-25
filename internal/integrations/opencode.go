@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 )
 
@@ -15,6 +16,37 @@ const opencodeProviderPackage = "@opencode/ai/providers/openai-compatible"
 const opencodeImagesPackage = "@opencode/ai/providers/openai-compatible/images"
 
 func renderOpencodeModernLeaf(port int, models []Model, images []Model, indent int) string {
+	spec := OmpProviderSpec{BaseURL: ProviderBaseUrl(port), API: apiChat, APIKey: prismApiKey, Models: models, ImageModels: images}
+	return renderOpencodeModernProvider(sharedProvider, "Prism", spec, indent)
+}
+
+// opencodePackages names the runtime of each request API in the current
+// config generation, opencodeNPM in the previous one.
+var opencodePackages = map[string]string{
+	apiChat:      opencodeProviderPackage,
+	apiResponses: "@opencode/ai/providers/openai-compatible-responses",
+	apiMessages:  "@opencode/ai/providers/anthropic-compatible",
+	apiGoogle:    "@opencode/ai/providers/google",
+}
+
+var opencodeNPM = map[string]string{
+	apiChat:      opencodeProviderNPM,
+	apiResponses: "@ai-sdk/openai",
+	apiMessages:  "@ai-sdk/anthropic",
+	apiGoogle:    "@ai-sdk/google",
+}
+
+// opencodeAPI is the request API a model is called over: its own when the
+// client calls the upstream, chat completions through the daemon.
+func opencodeAPI(spec OmpProviderSpec, m Model) string {
+	if spec.Direct && m.API != "" {
+		return m.API
+	}
+	return spec.API
+}
+
+func renderOpencodeModernProvider(id, name string, spec OmpProviderSpec, indent int) string {
+	models, images := spec.Models, spec.ImageModels
 	entries := make(map[string]any, len(models)+len(images))
 	for _, m := range models {
 		input := []string{"text"}
@@ -25,6 +57,16 @@ func renderOpencodeModernLeaf(port int, models []Model, images []Model, indent i
 		if m.ContextWindow > 0 {
 			entry["limit"] = map[string]int{"context": m.ContextWindow, "output": maxTokensFor(m)}
 		}
+		api := opencodeAPI(spec, m)
+		if api != spec.API {
+			entry["package"] = opencodePackages[api]
+		}
+		entries[m.ID] = entry
+		if api != apiChat {
+			// The runtime of this API builds the variants from the efforts.
+			entry["capabilities"] = map[string]any{"input": input, "output": []string{"text"}, "reasoning": map[string]any{"supported": true, "effort": effortsFor(m, ompThinkingEfforts)}}
+			continue
+		}
 		efforts := effortsFor(m, chatEffortVocabulary)
 		variants := make([]any, 0, len(efforts))
 		for _, effort := range efforts {
@@ -34,21 +76,25 @@ func renderOpencodeModernLeaf(port int, models []Model, images []Model, indent i
 		if effort := defaultEffort(efforts, m.DefaultReasoningEffort); effort != "" {
 			entry["settings"] = map[string]string{"reasoningEffort": effort}
 		}
-		entries[m.ID] = entry
 	}
 	for _, m := range images {
 		entries[m.ID] = map[string]any{"name": m.Name, "type": "image", "package": opencodeImagesPackage}
 	}
-	provider := map[string]any{"name": "Prism", "package": opencodeProviderPackage, "settings": map[string]string{"baseURL": ProviderBaseUrl(port), "apiKey": prismApiKey}, "models": entries}
+	provider := map[string]any{"name": name, "package": opencodePackages[spec.API], "settings": map[string]string{"baseURL": spec.BaseURL, "apiKey": spec.APIKey}, "models": entries}
 	pad := repeatSpaces(indent)
 	body, _ := json.MarshalIndent(provider, pad, "  ")
-	return pad + `"prism": ` + string(body)
+	return pad + jsonString(id) + `: ` + string(body)
 }
 
 // RenderOpencodeModels renders the v1 `models` map: one entry per prism model,
 // keyed by the model id, with a reasoning-effort variant map when the model
 // declares one.
 func RenderOpencodeModels(models []Model, inner string, item string, field string) []string {
+	return renderOpencodeModels(OmpProviderSpec{API: apiChat, Models: models}, inner, item, field)
+}
+
+func renderOpencodeModels(spec OmpProviderSpec, inner string, item string, field string) []string {
+	models := spec.Models
 	if len(models) == 0 {
 		return []string{inner + `"models": {}`}
 	}
@@ -58,6 +104,7 @@ func RenderOpencodeModels(models []Model, inner string, item string, field strin
 		if i == len(models)-1 {
 			comma = ""
 		}
+		api := opencodeAPI(spec, model)
 		efforts := effortsFor(model, chatEffortVocabulary)
 		hasReasoning := len(efforts) > 0
 		nameLine := field + `"name": ` + jsonString(model.Name) + ","
@@ -65,6 +112,9 @@ func RenderOpencodeModels(models []Model, inner string, item string, field strin
 			item+jsonString(model.ID)+`: {`,
 			nameLine,
 		)
+		if api != spec.API {
+			lines = append(lines, field+`"provider": { "npm": `+jsonString(opencodeNPM[api])+` },`)
+		}
 		inputs := []string{"text"}
 		if model.ImageInput {
 			inputs = append(inputs, "image")
@@ -89,7 +139,10 @@ func RenderOpencodeModels(models []Model, inner string, item string, field strin
 				limitClose,
 			)
 		}
-		if hasReasoning {
+		if hasReasoning && api != apiChat {
+			// v1 derives the variants of the other runtimes itself.
+			lines = append(lines, field+`"reasoning": true`)
+		} else if hasReasoning {
 			// v1 surfaces the effort picker as per-model variants; each value
 			// names an AI SDK model option the openai-compatible package
 			// lowers to a reasoning_effort wire field.
@@ -128,22 +181,77 @@ func renderOpencodeReasoningV1(efforts []string, field string) []string {
 // RenderOpencodeLeaf renders the `provider.prism` member (singular key) of
 // opencode v1's opencode.json: an openai-compatible npm provider block.
 func RenderOpencodeLeaf(port int, models []Model, leafIndent int) string {
+	return renderOpencodeProvider(sharedProvider, "Prism", OmpProviderSpec{BaseURL: ProviderBaseUrl(port), API: apiChat, APIKey: prismApiKey, Models: models}, leafIndent)
+}
+
+func renderOpencodeProvider(id, name string, spec OmpProviderSpec, leafIndent int) string {
 	pad := repeatSpaces(leafIndent)
 	inner := repeatSpaces(leafIndent + 2)
 	item := repeatSpaces(leafIndent + 4)
 	field := repeatSpaces(leafIndent + 6)
 	lines := []string{
-		pad + `"prism": {`,
-		inner + `"name": "Prism",`,
-		inner + `"npm": ` + jsonString(opencodeProviderNPM) + `,`,
+		pad + jsonString(id) + `: {`,
+		inner + `"name": ` + jsonString(name) + `,`,
+		inner + `"npm": ` + jsonString(opencodeNPM[spec.API]) + `,`,
 		inner + `"options": {`,
-		item + `"baseURL": ` + jsonString(ProviderBaseUrl(port)) + `,`,
-		item + `"apiKey": ` + jsonString(prismApiKey),
+		item + `"baseURL": ` + jsonString(spec.BaseURL) + `,`,
+		item + `"apiKey": ` + jsonString(spec.APIKey),
 		inner + `},`,
 	}
-	lines = append(lines, RenderOpencodeModels(models, inner, item, field)...)
+	lines = append(lines, renderOpencodeModels(spec, inner, item, field)...)
 	lines = append(lines, pad+`}`)
 	return joinStrings(lines)
+}
+
+func (o *OpencodeIntegration) providerConfig(path, scope string) providerConfig {
+	const label = "opencode.json"
+	each := func(text string, step func(text, container string) JSONPatch) ConfigTransform {
+		next := text
+		for _, container := range []string{"provider", "providers"} {
+			patch := step(next, container)
+			if patch.Kind != "written" {
+				return refusedTransform(patch.Reason)
+			}
+			next = patch.Next
+		}
+		return nextTransform(next, next != text)
+	}
+	return providerConfig{
+		io: o.io, path: path, scope: scope,
+		providers: func(text string) ([]string, string) {
+			return jsonProviderNames(text, label, "provider", "providers")
+		},
+		upsert: func(text, name string, p LayoutProvider) ConfigTransform {
+			spec := p.spec(o.port)
+			return each(text, func(text, container string) JSONPatch {
+				return UpsertJSONBlockLeaf(text, container, name, label, func(indent int) string {
+					if container == "provider" {
+						return renderOpencodeProvider(name, name, spec, indent)
+					}
+					return renderOpencodeModernProvider(name, name, spec, indent)
+				})
+			})
+		},
+		remove: func(text, name string) ConfigTransform {
+			return each(text, func(text, container string) JSONPatch {
+				return RemoveJSONBlockLeaf(text, container, name, label)
+			})
+		},
+		endpoint: func(text, name string) *string {
+			return ReadJSONBlockLeaf(text, "providers", name, label, "baseURL").Endpoint
+		},
+		refs: func() ([]refFile, error) {
+			files := []refFile{{path: path, convert: convertOpencodeRefs}}
+			for _, dir := range []string{"agent", "agents", "command", "commands"} {
+				found, err := markdownRefFiles(o.io, filepath.Join(filepath.Dir(path), dir))
+				if err != nil {
+					return nil, err
+				}
+				files = append(files, found...)
+			}
+			return files, nil
+		},
+	}
 }
 
 // opencodeTransform writes image generation models only into the modern
@@ -204,6 +312,9 @@ type OpencodeOptions struct {
 	// ImageModelsSource lists the image generation models written beside the
 	// chat models; nil writes none.
 	ImageModelsSource func() []Model
+	// LayoutSource tells how the config presents the providers; nil keeps
+	// the shared one.
+	LayoutSource      func() Layout
 	ConfigPath        string
 	Env               Env
 	Home              string
@@ -217,6 +328,7 @@ type OpencodeIntegration struct {
 	models     []Model
 	modelsSrc  func() []Model
 	imagesSrc  func() []Model
+	layout     func() Layout
 	io         FileIO
 	configPath string
 	env        Env
@@ -236,7 +348,7 @@ func (o *OpencodeIntegration) paths() string {
 }
 
 func NewOpencode(options OpencodeOptions) *OpencodeIntegration {
-	return &OpencodeIntegration{id: Opencode, port: options.Port, models: options.Models, modelsSrc: options.ModelsSource, imagesSrc: options.ImageModelsSource, io: withLocalIO(options.IO), configPath: options.ConfigPath, env: options.Env, home: options.Home}
+	return &OpencodeIntegration{id: Opencode, port: options.Port, models: options.Models, modelsSrc: options.ModelsSource, imagesSrc: options.ImageModelsSource, layout: options.LayoutSource, io: withLocalIO(options.IO), configPath: options.ConfigPath, env: options.Env, home: options.Home}
 }
 
 func (o *OpencodeIntegration) ID() ID { return o.id }
@@ -257,21 +369,7 @@ func (o *OpencodeIntegration) applyWith(force bool) ApplyResult {
 	if o.imagesSrc != nil {
 		images = o.imagesSrc()
 	}
-	transform := opencodeTransform(o.port, models, images)
-	if force {
-		if err := inspectJournal(o.io, configPath, nil); err != nil {
-			refusal := recoveryRefusal("opencode apply", err)
-			if refusal.Conflict != ConflictJournal {
-				return ToApplyResult(o.id, refusal)
-			}
-			outcome, err := recoverRestorationUnlocked(o.io, configPath, nil, nil, transform, nil, false)
-			return ToApplyResult(o.id, withRecoveryBackups(outcome, outcome, "opencode apply", err))
-		}
-	}
-	outcome, err := applyRestorationUnlocked(o.io, configPath, transform, nil, false, nil)
-	if err != nil {
-		return ToApplyResult(o.id, recoveryRefusal("opencode apply", err))
-	}
+	outcome := o.providerConfig(configPath, "opencode apply").apply(layoutFrom(o.layout), opencodeTransform(o.port, models, images), force, false)
 	return ToApplyResult(o.id, outcome)
 }
 
@@ -283,6 +381,9 @@ func (o *OpencodeIntegration) Status() Status {
 		}
 		if !ok {
 			return ManagedRead{Kind: ManagedAbsent}
+		}
+		if read, ok := o.providerConfig(path, "opencode status").managed(content); ok {
+			return read
 		}
 		return opencodeManagedRead(content)
 	}, ProviderBaseUrl(o.port))
@@ -296,21 +397,7 @@ func (o *OpencodeIntegration) rollbackWith(force bool) ApplyResult {
 	configPath := o.paths()
 	unlock := lockMutation(configPath)
 	defer unlock()
-	transform := opencodeRollbackTransform()
-	if force {
-		if err := inspectJournal(o.io, configPath, nil); err != nil {
-			refusal := recoveryRefusal("opencode rollback", err)
-			if refusal.Conflict != ConflictJournal {
-				return ToRollbackResult(o.id, refusal)
-			}
-			outcome, err := recoverRestorationUnlocked(o.io, configPath, nil, nil, transform, nil, true)
-			return ToRollbackResult(o.id, withRecoveryBackups(outcome, outcome, "opencode rollback", err))
-		}
-	}
-	outcome, err := rollbackRestorationUnlocked(o.io, configPath, transform)
-	if err != nil {
-		return ToRollbackResult(o.id, recoveryRefusal("opencode rollback", err))
-	}
+	outcome := o.providerConfig(configPath, "opencode rollback").rollback(opencodeRollbackTransform(), force)
 	return ToRollbackResult(o.id, outcome)
 }
 

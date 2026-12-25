@@ -73,7 +73,7 @@ function flagCard(label: string): HTMLLabelElement {
 describe('experimental flags', () => {
   it('lists every flag card, agent install first', async () => {
     await mount(<ExperimentalView />)
-    expect(EXPERIMENTAL_FLAGS.map((f) => f.flag)).toEqual(['agentActions', 'otherAgents', 'visionSidecar', 'remoteInstall', 'rcChannel'])
+    expect(EXPERIMENTAL_FLAGS.map((f) => f.flag)).toEqual(['agentActions', 'otherAgents', 'visionSidecar', 'remoteInstall', 'rcChannel', 'splitProviders', 'directProviders'])
     expect(element.textContent).toContain('Agent install and update')
     expect(element.textContent).toContain('Remote machines and daemon install')
   })

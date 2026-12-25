@@ -222,7 +222,7 @@ function IntegrationCard({
             ) : (
               <span className="int-path int-path--empty">no config path</span>
             )}
-            <span className="int-src">{needsRepair ? status.enabled ? 'auto-apply paused until repaired' : 'auto-apply off; repair needed' : status.endpoint ?? 'no endpoint reported'}</span>
+            <span className="int-src">{needsRepair ? status.enabled ? 'auto-apply paused until repaired' : 'auto-apply off; repair needed' : status.endpoint ?? (status.managed ? 'calls the providers directly' : 'no endpoint reported')}</span>
           </div>
           {status.id === 'antigravity' ? (
             <span className="int-src">Restart Antigravity after Apply or Rollback. While applied, it lists only Prism models.</span>

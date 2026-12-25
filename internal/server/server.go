@@ -146,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	for path, method := range routeMethods {
 		mux.HandleFunc(path, methodNotAllowed(method))
 	}
+	mux.Handle(scopedPattern, scoped(mux))
 	if s.mgmt != nil {
 		mux.Handle("/api/v1/", s.mgmt)
 	}

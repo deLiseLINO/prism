@@ -231,6 +231,24 @@ func jsonContainer(text, key, label string) (*jsonNode, *jsonNode, string) {
 	}
 	return root, nil, ""
 }
+
+// jsonProviderNames lists the keys of the named containers.
+func jsonProviderNames(text, label string, containers ...string) ([]string, string) {
+	var out []string
+	for _, key := range containers {
+		_, container, reason := jsonContainer(text, key, label)
+		if reason != "" {
+			return nil, reason
+		}
+		if container == nil {
+			continue
+		}
+		for _, m := range container.members {
+			out = append(out, m.key)
+		}
+	}
+	return out, ""
+}
 func jsonFind(n *jsonNode, key string) (jsonMember, bool) {
 	if n != nil {
 		for _, m := range n.members {

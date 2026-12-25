@@ -37,6 +37,9 @@ type Model struct {
 	// Cost is the list price in USD per million tokens; nil leaves the
 	// client's own pricing in charge.
 	Cost *ModelCost
+	// ThinkingBudget marks a messages model that takes a thinking token
+	// budget instead of a named effort.
+	ThinkingBudget bool
 }
 
 type ModelCost struct {

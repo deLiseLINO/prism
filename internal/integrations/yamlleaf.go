@@ -16,6 +16,8 @@ type OmpProviderSpec struct {
 	// ImageModels are image generation models, written on the images api
 	// after the chat models; only their ID and Name are used.
 	ImageModels []Model
+	// Direct is set when BaseURL is the upstream itself, not the daemon.
+	Direct bool
 }
 
 type YamlLeafPatch struct {
@@ -128,17 +130,65 @@ func ReadProviderLeafBody(text, providerID, fileLabel, endpointKey string) Provi
 	return ProviderLeafRead{Kind: LeafPresent, BaseURL: &m[1]}
 }
 
-func adoptWrittenLeaf(written, current string) (string, bool) {
-	w, refused := scanProviderLeaf(written, "prism", "models.yml", false)
+// adoptWrittenLeaves puts the written bytes of every provider Prism added
+// back into current, so a change inside one of them is not a user edit.
+func adoptWrittenLeaves(original, written, current string) string {
+	names, _ := yamlProviderNames(written, "models.yml")
+	kept, _ := yamlProviderNames(original, "models.yml")
+	for _, name := range names {
+		if name != sharedProvider && slices.Contains(kept, name) {
+			continue
+		}
+		if adopted, ok := adoptWrittenLeaf(written, current, name); ok {
+			current = adopted
+		}
+	}
+	return current
+}
+
+func adoptWrittenLeaf(written, current, providerID string) (string, bool) {
+	w, refused := scanProviderLeaf(written, providerID, "models.yml", false)
 	if refused != "" || w.leafStart == -1 {
 		return "", false
 	}
-	c, refused := scanProviderLeaf(current, "prism", "models.yml", false)
+	c, refused := scanProviderLeaf(current, providerID, "models.yml", false)
 	if refused != "" || c.leafStart == -1 {
 		return "", false
 	}
 	lines := append(append(append([]sourceLine{}, c.lines[:c.leafStart]...), w.lines[w.leafStart:w.leafEnd]...), c.lines[c.leafEnd:]...)
 	return joinLines(lines), true
+}
+
+// yamlProviderNames lists the keys of the providers block.
+func yamlProviderNames(text, fileLabel string) ([]string, string) {
+	scan, refused := scanProviderLeaf(text, sharedProvider, fileLabel, true)
+	if refused != "" || scan.childIndent == -1 {
+		return nil, refused
+	}
+	var out []string
+	for _, line := range scan.lines[scan.providersIndex+1 : scan.containerEnd] {
+		if line.blank || line.comment || line.indent != scan.childIndent {
+			continue
+		}
+		if key, _, ok := strings.Cut(line.text[line.indent:], ":"); ok {
+			out = append(out, strings.Trim(strings.TrimSpace(key), `"'`))
+		}
+	}
+	return out, ""
+}
+
+var yamlPlainRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_./:@+-]*$`)
+
+// yamlScalar renders a value that may need quoting as a YAML scalar.
+func yamlScalar(value string) string {
+	switch strings.ToLower(value) {
+	case "true", "false", "null", "yes", "no", "on", "off", "y", "n":
+		return jsonString(value)
+	}
+	if !yamlPlainRe.MatchString(value) || strings.HasSuffix(value, ":") {
+		return jsonString(value)
+	}
+	return value
 }
 
 var yamlEndpointPatterns = map[string]*regexp.Regexp{}
@@ -161,13 +211,18 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 		pad + providerID + ":",
 		body + "baseUrl: " + spec.BaseURL,
 		body + "api: " + spec.API,
-		body + "apiKey: " + spec.APIKey,
+		body + "apiKey: " + yamlScalar(spec.APIKey),
 	}
-	if slices.ContainsFunc(spec.Models, func(m Model) bool { return m.API != "" }) {
-		// A per-model anthropic-messages api makes omp default to Claude-Code
+	if spec.API == apiMessages || slices.ContainsFunc(spec.Models, func(m Model) bool { return m.API != "" }) {
+		// An anthropic-messages api makes omp default to Claude-Code
 		// OAuth request shaping (injected system blocks, prefixed tool names);
 		// an explicit auth mode turns that default off.
 		lines = append(lines, body+"auth: apiKey")
+	}
+	if spec.Direct && slices.ContainsFunc(spec.Models, func(m Model) bool { return m.API == apiMessages }) {
+		// A messages upstream may reject the schemas omp marks strict. The
+		// daemon drops that mark, so a direct provider goes without it too.
+		lines = append(lines, body+"disableStrictTools: true")
 	}
 	if len(spec.Models) == 0 && len(spec.ImageModels) == 0 {
 		lines = append(lines, body+"models: []")
@@ -176,7 +231,7 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 		for _, model := range spec.Models {
 			lines = append(lines, item+"- id: "+model.ID)
 			lines = append(lines, fields+"name: "+model.Name)
-			if model.API != "" {
+			if model.API != "" && model.API != spec.API {
 				lines = append(lines, fields+"api: "+model.API)
 			}
 			// omp validates model entries strictly and requires input modalities.
@@ -215,9 +270,14 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 			efforts := effortsFor(model, ompThinkingEfforts)
 			if rung := defaultEffort(efforts, model.DefaultReasoningEffort); rung != "" {
 				mode := "effort"
-				if model.API == "anthropic-messages" {
+				switch {
+				case model.API == apiMessages && model.ThinkingBudget:
+					mode = "budget"
+				case model.API == apiMessages:
 					// Send the named level to Prism before any upstream budget conversion.
 					mode = "anthropic-adaptive"
+				case model.API == apiGoogle:
+					mode = "google-level"
 				}
 				lines = append(lines,
 					fields+"reasoning: true",

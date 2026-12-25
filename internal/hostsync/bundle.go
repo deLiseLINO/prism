@@ -33,15 +33,47 @@ type ApplyResponse struct {
 // SecretSource reads a custom provider's API key by its credential reference.
 type SecretSource func(ctx context.Context, provider, ref string) (secret []byte, present bool, err error)
 
+// layoutFlags picks the experimental flags that travel: the ones that name
+// the providers in client configs, so a model has one name on every machine.
+func layoutFlags(flags map[string]bool) map[string]bool {
+	var out map[string]bool
+	for _, flag := range []string{config.FlagSplitProviders, config.FlagDirectProviders} {
+		if flags[flag] {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[flag] = true
+		}
+	}
+	return out
+}
+
+// mergeFlags keeps the host's own flags and takes the travelling ones from
+// the main machine.
+func mergeFlags(local, incoming map[string]bool) map[string]bool {
+	out := layoutFlags(incoming)
+	for flag, on := range local {
+		if flag == config.FlagSplitProviders || flag == config.FlagDirectProviders {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[flag] = on
+	}
+	return out
+}
+
 // Portable builds the Bundle for doc. Hosts, the daemon listen address and
-// the experimental flags describe this machine only, so they stay behind.
+// the other experimental flags describe this machine only, so they stay
+// behind.
 // Login providers carry no API key; their accounts travel as replicas, which
 // the caller adds.
 func Portable(ctx context.Context, doc config.Document, secrets SecretSource) (Bundle, error) {
 	out := Bundle{Document: doc, Secrets: map[string]string{}}
 	out.Document.Hosts = nil
 	out.Document.Daemon = config.Daemon{}
-	out.Document.Experimental = nil
+	out.Document.Experimental = layoutFlags(doc.Experimental)
 	providers := make(map[string]config.Provider, len(doc.Providers))
 	for id, p := range doc.Providers {
 		if p.Wire.Custom() && p.APIKeyRef != "" {
@@ -65,7 +97,7 @@ func Portable(ctx context.Context, doc config.Document, secrets SecretSource) (B
 type Owned func(provider string) []string
 
 // Merge lays incoming over local. The host keeps its own daemon section,
-// host list and experimental flags, and a login provider that exists only on
+// host list and other experimental flags, and a login provider that exists only on
 // the host stays. A login provider takes the main machine's pinned account
 // and the model catalogs of its replicas, since the main machine owns those
 // accounts; the host keeps its own pin when it names an account signed in
@@ -80,7 +112,7 @@ func Merge(local, incoming config.Document, owned Owned) config.Document {
 	out := incoming
 	out.Daemon = local.Daemon
 	out.Hosts = local.Hosts
-	out.Experimental = local.Experimental
+	out.Experimental = mergeFlags(local.Experimental, incoming.Experimental)
 	out.ProviderRenames = mergeLedger(local.ProviderRenames, incoming.ProviderRenames)
 	out.Providers = make(map[string]config.Provider, len(incoming.Providers))
 	for id, p := range incoming.Providers {

@@ -456,7 +456,9 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 		out := make([]integrations.Model, 0)
 		snap := m.Get()
 		sidecar := snap.Config.VisionSidecarActive()
-		for id, p := range snap.Config.Providers {
+		// Sorted, so a rewrite of the client configs is stable.
+		for _, id := range slices.Sorted(maps.Keys(snap.Config.Providers)) {
+			p := snap.Config.Providers[id]
 			if !p.IsEnabled() {
 				continue
 			}
@@ -887,7 +889,10 @@ func run(opts options) error {
 	daemonEnv := agentinstall.WithUserPath(integrations.Environ(os.Environ()))
 	modelsSrc := integrationModels(cfg)
 	imageModelsSrc := integrationImageModels(cfg)
-	intg, codexIntegration, err := newIntegrationRegistry(daemonPortNum, daemonEnv, home, modelsSrc, imageModelsSrc)
+	intg, codexIntegration, err := newIntegrationRegistry(daemonPortNum, daemonEnv, home, modelsSrc, imageModelsSrc, integrationLayout(cfg, func(id, ref string) (string, error) {
+		key, _, err := creds.file.GetCustomDefaultSecret(ctx, account.ProviderID(id), ref)
+		return string(key), err
+	}))
 	if err != nil {
 		return err
 	}

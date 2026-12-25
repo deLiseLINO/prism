@@ -3,6 +3,8 @@ package integrations
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -57,7 +59,7 @@ func mergeJSONValues(written, current, original string) (string, error) {
 	for _, m := range o.members {
 		keys[m.key] = true
 	}
-	for key := range keys {
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
 		wm, _ := jsonFind(w, key)
 		om, _ := jsonFind(o, key)
 		if jsonComparable(written, wm.value) == jsonComparable(original, om.value) {

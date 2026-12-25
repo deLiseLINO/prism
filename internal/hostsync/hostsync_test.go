@@ -293,6 +293,21 @@ func TestMergeUnionsRenameLedgersKeepingTheHostRecords(t *testing.T) {
 	}
 }
 
+func TestProviderLayoutFlagsFollowTheMainMachine(t *testing.T) {
+	main := mainDoc(nil)
+	main.Experimental = map[string]bool{"remoteInstall": true, config.FlagSplitProviders: true}
+	bundle, err := hostsync.Portable(context.Background(), main, func(context.Context, string, string) ([]byte, bool, error) { return nil, false, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := mainDoc(nil)
+	local.Experimental = map[string]bool{"otherAgents": true, config.FlagDirectProviders: true}
+	got := hostsync.Merge(local, bundle.Document, nil).Experimental
+	if len(got) != 2 || !got["otherAgents"] || !got[config.FlagSplitProviders] {
+		t.Fatalf("merged flags = %v, want the host's own and the main layout flag", got)
+	}
+}
+
 func TestExperimentalFlagsStayOnTheirMachine(t *testing.T) {
 	main := mainDoc(nil)
 	main.Experimental = map[string]bool{"remoteInstall": true}
