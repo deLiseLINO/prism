@@ -14,6 +14,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/config"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
 )
 
@@ -212,7 +213,7 @@ func (r *Runner) run(ctx context.Context, req provider.RunRequest, sink provider
 			return failure
 		}
 		if resp.StatusCode == http.StatusOK {
-			result := r.stream(resp, req.Progress, sink)
+			result := r.stream(resp, req, sink)
 			observe(resp.StatusCode, result)
 			cancel()
 			return result
@@ -285,9 +286,9 @@ func (r *Runner) run(ctx context.Context, req provider.RunRequest, sink provider
 	}
 }
 
-func (r *Runner) stream(resp *http.Response, progress provider.Progress, sink provider.Sink) error {
+func (r *Runner) stream(resp *http.Response, req provider.RunRequest, sink provider.Sink) error {
 	defer resp.Body.Close()
-	return DecodeStream(provider.LiveBody(resp.Body, progress), sink.Emit)
+	return DecodeStream(provider.LiveBody(resp.Body, req.Progress), sink.Emit, freeform.NamesOf(req.Request.Tools))
 }
 
 func isTimeout(err error) bool {

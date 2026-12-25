@@ -301,6 +301,51 @@ func TestThoughtSignatureComesBackForCallsReplayedWithoutIt(t *testing.T) {
 	}
 }
 
+func TestCustomToolCallSurvivesARoundTrip(t *testing.T) {
+	const patch = "*** Begin Patch\n*** Add File: a.txt\n+say \"hi\"\n*** End Patch"
+	up := &upstream{respond: sse(strings.Join([]string{
+		`data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"apply_patch","id":"c1","willContinue":true},"thoughtSignature":"` + testSignature + `"}]}}]}`,
+		`data: {"candidates":[{"content":{"parts":[{"functionCall":{"partialArgs":[{"jsonPath":"$.input","stringValue":"*** Begin Patch\n*** Add File: a.txt\n","willContinue":true}],"willContinue":true}}]}}]}`,
+		`data: {"candidates":[{"content":{"parts":[{"functionCall":{"partialArgs":[{"jsonPath":"$.input","stringValue":"+say \"hi\"\n*** End Patch"}]}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+	}, "\n\n") + "\n\n")}
+	r, base := newRunner(t, up)
+	req := userTurn("go")
+	req.Tools = []canon.Tool{canon.CustomToolDef{Name: "apply_patch", Description: "edit files"}}
+	sink, err := run(t, r, base, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var call canon.CustomToolCall
+	var deltas strings.Builder
+	for _, ev := range sink.events {
+		switch e := ev.(type) {
+		case canon.CustomToolInputDelta:
+			deltas.WriteString(e.Text)
+		case canon.ItemFinished:
+			call = e.Item.(canon.CustomToolCall)
+		}
+	}
+	if call.CallID != "c1" || call.Input != patch || deltas.String() != patch {
+		t.Fatalf("call = %+v, deltas = %q", call, deltas.String())
+	}
+
+	// The client sends the call back without the thought signature.
+	call.State = canon.OpaqueRef{}
+	req.Input = append(req.Input, call, canon.CustomToolOutput{CallID: "c1", Output: "Done!"})
+	if _, err := run(t, r, base, req); err != nil {
+		t.Fatal(err)
+	}
+	contents := up.bodies[1]["contents"].([]any)
+	replayed := contents[1].(map[string]any)["parts"].([]any)[0].(map[string]any)
+	if args := replayed["functionCall"].(map[string]any)["args"].(map[string]any); args["input"] != patch || replayed["thoughtSignature"] != testSignature {
+		t.Fatalf("replayed call = %v", replayed)
+	}
+	result := contents[2].(map[string]any)["parts"].([]any)[0].(map[string]any)["functionResponse"].(map[string]any)
+	if result["id"] != "c1" || result["response"].(map[string]any)["result"] != "Done!" {
+		t.Fatalf("replayed result = %v", result)
+	}
+}
+
 func TestRefusalsAreReplaySafeForTheNextProvider(t *testing.T) {
 	for _, tc := range []struct {
 		status int

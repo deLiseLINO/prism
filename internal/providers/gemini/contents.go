@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 )
 
 const (
@@ -55,11 +56,24 @@ func BuildContents(instructions []canon.Content, items []canon.Item, opts Conten
 	system := append([]canon.Content(nil), instructions...)
 	input := make([]canon.Item, 0, len(items))
 	for _, item := range items {
-		if msg, ok := item.(canon.Message); ok && (msg.Role == canon.RoleSystem || msg.Role == canon.RoleDeveloper) {
-			if !opts.KeepLateInstructions || len(input) == 0 {
-				system = append(system, msg.Content...)
+		switch v := item.(type) {
+		case canon.Message:
+			if (v.Role == canon.RoleSystem || v.Role == canon.RoleDeveloper) && (!opts.KeepLateInstructions || len(input) == 0) {
+				system = append(system, v.Content...)
 				continue
 			}
+		case canon.CustomToolCall:
+			args, err := freeform.Arguments(v.Input)
+			if err != nil {
+				return nil, nil, b.invalid("encode custom tool call %q: %w", v.CallID, err)
+			}
+			item = canon.FunctionCall{ID: v.ID, CallID: v.CallID, Name: v.Name, Arguments: args, State: v.State}
+		case canon.CustomToolOutput:
+			output := v.Content
+			if output == nil {
+				output = []canon.Content{canon.TextContent{Text: v.Output}}
+			}
+			item = canon.FunctionOutput{ID: v.ID, CallID: v.CallID, Output: output}
 		}
 		input = append(input, item)
 	}
@@ -362,7 +376,8 @@ func DeclareJSONSchema(wire string, tool canon.FunctionTool) (FunctionDeclaratio
 }
 
 // BuildTools turns tool definitions and the tool choice into declarations and
-// a tool config. declare builds one function declaration.
+// a tool config. declare builds one function declaration; a custom tool is
+// declared as a function that takes its raw input as one string.
 func BuildTools(wire string, tools []canon.Tool, choice canon.ToolChoice, declare func(canon.FunctionTool) (FunctionDeclaration, error)) ([]Tool, *ToolConfig, error) {
 	if len(tools) == 0 {
 		switch choice.(type) {
@@ -373,11 +388,20 @@ func BuildTools(wire string, tools []canon.Tool, choice canon.ToolChoice, declar
 	}
 	var decls []FunctionDeclaration
 	for _, t := range tools {
-		v, ok := t.(canon.FunctionTool)
-		if !ok {
+		var fn canon.FunctionTool
+		switch v := t.(type) {
+		case canon.FunctionTool:
+			fn = v
+		case canon.CustomToolDef:
+			schema, err := freeform.Schema(v.Name)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: encode custom tool %q schema: %w", wire, v.Name, err)
+			}
+			fn = canon.FunctionTool{Name: v.Name, Description: freeform.Description(v), Parameters: schema}
+		default:
 			return nil, nil, fmt.Errorf("%s: tool definition %T is not representable on the %s wire", wire, t, wire)
 		}
-		decl, err := declare(v)
+		decl, err := declare(fn)
 		if err != nil {
 			return nil, nil, err
 		}

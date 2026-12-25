@@ -15,6 +15,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/promptcache"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
 )
 
@@ -176,9 +177,9 @@ func (r *Runner) Run(ctx context.Context, req provider.RunRequest, sink provider
 		return upstreamError(resp)
 	}
 	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "application/json" {
-		return r.streamDocument(provider.LiveBody(resp.Body, req.Progress), sink, customToolNames(req.Request.Tools))
+		return r.streamDocument(provider.LiveBody(resp.Body, req.Progress), sink, freeform.NamesOf(req.Request.Tools))
 	}
-	return r.stream(provider.LiveBody(resp.Body, req.Progress), sink, customToolNames(req.Request.Tools))
+	return r.stream(provider.LiveBody(resp.Body, req.Progress), sink, freeform.NamesOf(req.Request.Tools))
 }
 
 func (r *Runner) buildRequest(req provider.RunRequest) (*outbound, error) {

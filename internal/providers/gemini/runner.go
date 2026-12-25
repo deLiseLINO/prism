@@ -20,6 +20,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
@@ -132,8 +133,11 @@ func (r *Runner) runOnce(ctx context.Context, req provider.RunRequest, u, key st
 	}
 	emit := func(ev canon.Event) error {
 		if f, ok := ev.(canon.ItemFinished); ok {
-			if call, ok := f.Item.(canon.FunctionCall); ok && call.State.Store == signatureStore {
-				r.sigs.put(call.CallID, call.State.Key)
+			switch call := f.Item.(type) {
+			case canon.FunctionCall:
+				r.remember(call.CallID, call.State)
+			case canon.CustomToolCall:
+				r.remember(call.CallID, call.State)
 			}
 		}
 		return sink.Emit(ev)
@@ -142,7 +146,14 @@ func (r *Runner) runOnce(ctx context.Context, req provider.RunRequest, u, key st
 		Wire:           wireName,
 		SignatureStore: signatureStore,
 		NewCallID:      newCallID,
+		Custom:         freeform.NamesOf(req.Request.Tools),
 	})
+}
+
+func (r *Runner) remember(id canon.CallID, state canon.OpaqueRef) {
+	if state.Store == signatureStore {
+		r.sigs.put(id, state.Key)
+	}
 }
 
 // statusError classifies a refused request. Nothing was streamed, so every

@@ -13,6 +13,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/providers/callid"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
@@ -495,7 +496,7 @@ func (r *Runner) messagesFromItems(items []canon.Item) ([]wireMessage, []canon.C
 			if v.CallID == "" {
 				return nil, nil, errors.New("anthropic: custom tool call has no call id")
 			}
-			input, err := wirejson.Marshal(customToolInput{Input: v.Input})
+			input, err := freeform.Arguments(v.Input)
 			if err != nil {
 				return nil, nil, fmt.Errorf("anthropic: encode custom tool call %q: %w", v.CallID, err)
 			}
@@ -561,59 +562,6 @@ func thinkingBlocks(signature string, fromState bool, content string) []wireBloc
 	return []wireBlock{{Type: "thinking", Thinking: &content, Signature: signature}}
 }
 
-const (
-	applyPatchToolName     = "apply_patch"
-	applyPatchInputDesc    = "Raw tool input. For apply_patch, begin exactly with `*** Begin Patch` (no trailing `***`), then use its standard patch envelope."
-	genericCustomInputDesc = "Raw freeform input for this tool."
-)
-
-type customInputProperty struct {
-	Type        string `json:"type"`
-	Description string `json:"description"`
-}
-
-type customInputSchema struct {
-	Type       string                         `json:"type"`
-	Properties map[string]customInputProperty `json:"properties"`
-	Required   []string                       `json:"required"`
-}
-
-type customToolInput struct {
-	Input string `json:"input"`
-}
-
-type customTools map[canon.ToolName]struct{}
-
-func customToolNames(tools []canon.Tool) customTools {
-	var names customTools
-	for _, t := range tools {
-		if def, ok := t.(canon.CustomToolDef); ok {
-			if names == nil {
-				names = make(customTools)
-			}
-			names[def.Name] = struct{}{}
-		}
-	}
-	return names
-}
-
-func (c customTools) has(name canon.ToolName) bool {
-	_, ok := c[name]
-	return ok
-}
-
-func customToolSchema(name canon.ToolName) (json.RawMessage, error) {
-	desc := genericCustomInputDesc
-	if name == applyPatchToolName {
-		desc = applyPatchInputDesc
-	}
-	return wirejson.Marshal(customInputSchema{
-		Type:       "object",
-		Properties: map[string]customInputProperty{"input": {Type: "string", Description: desc}},
-		Required:   []string{"input"},
-	})
-}
-
 func toolsFrom(tools []canon.Tool) ([]wireTool, []string, error) {
 	var wire []wireTool
 	var skipped []string
@@ -630,7 +578,7 @@ func toolsFrom(tools []canon.Tool) ([]wireTool, []string, error) {
 			}
 			wire = append(wire, wireTool{Name: string(v.Name), Description: v.Description, InputSchema: schema, CacheControl: wireCache(v.Cache)})
 		case canon.CustomToolDef:
-			schema, err := customToolSchema(v.Name)
+			schema, err := freeform.Schema(v.Name)
 			if err != nil {
 				return nil, nil, fmt.Errorf("anthropic: encode custom tool %q schema: %w", v.Name, err)
 			}
