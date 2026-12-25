@@ -41,6 +41,7 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 async function seed() {
   for (const path of Object.values(configs)) mkdirSync(dirname(join(root, path)), { recursive: true })
   mkdirSync(join(root, '.claude/cache'), { recursive: true })
+  mkdirSync(join(root, '.gemini/antigravity'), { recursive: true })
   const legacySettings = {
     env: {
       ANTHROPIC_BASE_URL: baseURL,
@@ -256,7 +257,7 @@ async function inspect(name) {
   assert.equal(response.status, 200)
   const status = await response.json()
   save(`${name}-api.json`, status)
-  assert.equal(status.integrations.length, 7)
+  assert.equal(status.integrations.length, ids.length)
   for (const entry of status.integrations) {
     assert.equal(entry.installed, true, `${entry.id} target directory not detected`)
     assert.equal(entry.enabled, false, `${entry.id} auto-apply must stay off`)
@@ -491,8 +492,8 @@ async function drive() {
   }
   await inspect('after-representative-rollback')
   save('recovery-summary.json', {
-    ok: true, ids, conflictBadgesBeforeApply: 7, reviewCancelNoWrites: 7,
-    applyEscapeNoWrites: 7, rollbackCancelNoWrites: 7, reconnectedAndRefreshed: 7,
+    ok: true, ids, conflictBadgesBeforeApply: ids.length, reviewCancelNoWrites: ids.length,
+    applyEscapeNoWrites: ids.length, rollbackCancelNoWrites: ids.length, reconnectedAndRefreshed: ids.length,
     exactRollbackClients: ['claude', 'codex'], legacyClaude: true,
     inference: false, clientBinaryExecution: false,
     screenshots: ['legacy-claude-needs-repair.png', 'legacy-claude-confirmation.png', 'legacy-claude-recovered.png',
