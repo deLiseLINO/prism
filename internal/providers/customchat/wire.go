@@ -11,6 +11,11 @@ import (
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
 
+const (
+	toolImagesIntro   = "Images returned by the tool calls above:"
+	toolImageOnlyText = "The tool returned an image. It is attached in the next user message."
+)
+
 type body struct {
 	Model               string          `json:"model"`
 	Messages            []message       `json:"messages"`
@@ -187,6 +192,10 @@ func buildBody(req canon.Request) ([]byte, error) {
 
 func messagesFrom(req canon.Request) ([]message, error) {
 	out := make([]message, 0, len(req.Input)+1)
+	// Nothing may stand between the results of one turn, so the images they
+	// returned and any message among them wait for the last result.
+	var images []contentPart
+	var held []message
 	if len(req.Instructions) > 0 {
 		text, err := textFromContent(req.Instructions)
 		if err != nil {
@@ -208,11 +217,15 @@ func messagesFrom(req canon.Request) ([]message, error) {
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, msg)
+			if msg.Role != "assistant" && resultFollows(req.Input[i+1:]) {
+				held = append(held, msg)
+			} else {
+				out = append(out, msg)
+			}
 			i += advanced
 		case canon.FunctionOutput:
 			output := req.Input[i].(canon.FunctionOutput)
-			text, err := toolOutputText(output.Output)
+			text, resultImages, err := toolOutput(output.Output)
 			if err != nil {
 				return nil, err
 			}
@@ -220,6 +233,7 @@ func messagesFrom(req canon.Request) ([]message, error) {
 				return nil, fmt.Errorf("customchat input: tool result is missing call id")
 			}
 			out = append(out, message{Role: "tool", Content: text, ToolCallID: string(output.CallID)})
+			images = append(images, resultImages...)
 		case canon.CustomToolOutput:
 			output := req.Input[i].(canon.CustomToolOutput)
 			if output.CallID == "" {
@@ -227,11 +241,13 @@ func messagesFrom(req canon.Request) ([]message, error) {
 			}
 			text := output.Output
 			if output.Content != nil {
+				var resultImages []contentPart
 				var err error
-				text, err = toolOutputText(output.Content)
+				text, resultImages, err = toolOutput(output.Content)
 				if err != nil {
 					return nil, err
 				}
+				images = append(images, resultImages...)
 			}
 			out = append(out, message{Role: "tool", Content: text, ToolCallID: string(output.CallID)})
 		case canon.CompactionMarker:
@@ -243,6 +259,14 @@ func messagesFrom(req canon.Request) ([]message, error) {
 			continue
 		default:
 			return nil, fmt.Errorf("customchat input: unsupported canonical item %T", req.Input[i])
+		}
+		if len(images)+len(held) > 0 && !resultFollows(req.Input[i+1:]) {
+			if len(images) > 0 {
+				parts := append([]contentPart{{Type: "text", Text: toolImagesIntro}}, images...)
+				out = append(out, message{Role: "user", Content: parts})
+			}
+			out = append(out, held...)
+			images, held = nil, nil
 		}
 	}
 	return out, nil
@@ -316,7 +340,7 @@ func contentFromContent(content []canon.Content) (any, error) {
 		case canon.TextContent:
 			parts = append(parts, contentPart{Type: "text", Text: p.Text})
 		case canon.ImageContent:
-			parts = append(parts, contentPart{Type: "image_url", ImageURL: &imageURL{URL: imageDataURL(p), Detail: p.Detail}})
+			parts = append(parts, imagePart(p))
 		default:
 			return nil, fmt.Errorf("customchat input: unsupported canonical content %T", c)
 		}
@@ -336,16 +360,48 @@ func textFromContent(content []canon.Content) (string, error) {
 	return strings.Join(texts, "\n\n"), nil
 }
 
-func toolOutputText(content []canon.Content) (string, error) {
+// toolOutput splits a tool result into the text a tool message holds and the
+// images, which only a user message can carry on this wire.
+func toolOutput(content []canon.Content) (string, []contentPart, error) {
 	texts := make([]string, 0, len(content))
+	var images []contentPart
 	for _, c := range content {
-		t, ok := c.(canon.TextContent)
-		if !ok {
-			return "", fmt.Errorf("customchat input: tool result content %T is not representable in chat completions", c)
+		switch p := c.(type) {
+		case canon.TextContent:
+			texts = append(texts, p.Text)
+		case canon.ImageContent:
+			images = append(images, imagePart(p))
+		default:
+			return "", nil, fmt.Errorf("customchat input: tool result content %T is not representable in chat completions", c)
 		}
-		texts = append(texts, t.Text)
 	}
-	return strings.Join(texts, "\n\n"), nil
+	text := strings.Join(texts, "\n\n")
+	if len(images) > 0 && strings.TrimSpace(text) == "" {
+		text = toolImageOnlyText
+	}
+	return text, images, nil
+}
+
+// resultFollows reports whether another tool result comes before the next
+// assistant turn.
+func resultFollows(items []canon.Item) bool {
+	for _, item := range items {
+		switch item := item.(type) {
+		case canon.FunctionOutput, canon.CustomToolOutput:
+			return true
+		case canon.FunctionCall, canon.CustomToolCall:
+			return false
+		case canon.Message:
+			if item.Role == canon.RoleAssistant {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func imagePart(img canon.ImageContent) contentPart {
+	return contentPart{Type: "image_url", ImageURL: &imageURL{URL: imageDataURL(img), Detail: img.Detail}}
 }
 
 func imageDataURL(img canon.ImageContent) string {
