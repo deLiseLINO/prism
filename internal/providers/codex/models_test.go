@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,12 +15,15 @@ func TestFetchModelsListsVisibleSlugs(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/models" {
 			t.Errorf("request: %s %s", r.Method, r.URL.Path)
 		}
-		if r.URL.Query().Get("client_version") == "" {
-			t.Error("request must carry the client_version query")
-		}
 		gotAuth = r.Header.Get("Authorization")
 		gotAccount = r.Header.Get("chatgpt-account-id")
 		w.Header().Set("Content-Type", "application/json")
+		var major int
+		if _, err := fmt.Sscanf(r.URL.Query().Get("client_version"), "%d.", &major); err != nil || major < 1 {
+			// The backend hides models newer than the client it is told about.
+			_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-5.5","visibility":"list"}]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"models":[
 			{"slug":"gpt-5.6-terra","visibility":"list","supported_in_api":true,"priority":7},
 			{"slug":"gpt-reserve","visibility":"hide","supported_in_api":true,"priority":3},
@@ -117,5 +121,27 @@ func TestParseModelListReadsWindowAndImage(t *testing.T) {
 	}
 	if _, err := parseModelList([]byte(`[]`)); err == nil {
 		t.Fatal("malformed envelope must error")
+	}
+}
+
+func TestFetchModelsReadsLargeListing(t *testing.T) {
+	const count = 20
+	instructions := strings.Repeat("x", 80<<10)
+	rows := make([]string, count)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"slug":"gpt-%02d","visibility":"list","base_instructions":%q}`, i, instructions)
+	}
+	body := `{"models":[` + strings.Join(rows, ",") + `]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+
+	models, err := FetchModels(context.Background(), server.Client(), server.URL, Credential{AccessToken: "tok"})
+	if err != nil {
+		t.Fatalf("FetchModels: %v", err)
+	}
+	if len(models) != count {
+		t.Fatalf("listed %d models, want %d", len(models), count)
 	}
 }
