@@ -70,9 +70,9 @@ func TestNativeTerminalClosesBeforeHTTPBodyEOF(t *testing.T) {
 
 func TestNativeInvalidUsageNeverPublishesSnapshot(t *testing.T) {
 	for _, usage := range []string{
-		`{"input_tokens":-1}`, `{"input_tokens":1.5}`, `{"input_tokens":null}`, `{"input_tokens":"2"}`,
+		`{"input_tokens":-1}`, `{"input_tokens":1.5}`, `{"input_tokens":"2"}`,
 		`{"input_tokens":9223372036854775808}`, `{"input_tokens":9223372036854775807,"output_tokens":1}`,
-		`{"input_tokens_details":{"cached_tokens":-1}}`, `{"output_tokens_details":{"reasoning_tokens":null}}`,
+		`{"input_tokens_details":{"cached_tokens":-1}}`, `{"output_tokens_details":{"reasoning_tokens":"2"}}`,
 	} {
 		t.Run(usage, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +90,22 @@ func TestNativeInvalidUsageNeverPublishesSnapshot(t *testing.T) {
 				t.Fatalf("invalid usage published: %v", sink.events)
 			}
 		})
+	}
+}
+
+func TestNativeNullUsageCountsKeepTheFinishedTurn(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, joinFrames(`{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":null,"input_tokens_details":{"cached_tokens":null},"output_tokens_details":{"reasoning_tokens":null}}}}`))
+	}))
+	defer up.Close()
+	runner := &Runner{Creds: fixedCreds{cred: Credential{AccessToken: "fixture"}}, Client: up.Client()}
+	sink := &captureSink{}
+	if err := runner.Run(t.Context(), provider.RunRequest{Target: provider.Target{BaseURL: up.URL}}, sink); err != nil {
+		t.Fatal(err)
+	}
+	fin, ok := sink.events[len(sink.events)-1].(canon.TurnFinished)
+	if want := (canon.Usage{InputTokens: 5, OutputTokens: 2, TotalTokens: 7}); !ok || fin.Usage != want {
+		t.Fatalf("terminal = %+v, want usage %+v", sink.events[len(sink.events)-1], want)
 	}
 }
 
