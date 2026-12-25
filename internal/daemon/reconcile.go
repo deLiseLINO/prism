@@ -51,13 +51,16 @@ type daemonEnv struct {
 	refresher      *auth.Refresher
 	wires          map[account.ProviderID]config.Wire
 	discovery      *discoveryLedger
+	// signedIn wakes the loop when an account signs in.
+	signedIn chan struct{}
 	// refreshModels adds the models a provider lists to its config and
 	// returns how many it added.
 	refreshModels func(ctx context.Context, id string) (int, error)
 	codex         *integrations.CodexIntegration
 	now           func() time.Time
-	// renameMu orders rename cutovers against reconcile passes, so a pass
-	// never builds a renamed provider before its data has moved.
+	// renameMu orders rename cutovers and sign-ins against reconcile passes,
+	// so a pass never builds a renamed provider before its data has moved
+	// and never builds the same provider as a sign-in.
 	renameMu sync.Mutex
 	renames  rename.Stores
 }
@@ -76,6 +79,7 @@ func newDaemonEnv(credentialPath string, cfg *config.Manager, pool auth.PoolRegi
 		flows:          map[account.ProviderID]auth.Flow{},
 		wires:          map[account.ProviderID]config.Wire{},
 		discovery:      newDiscoveryLedger(""),
+		signedIn:       make(chan struct{}, 1),
 		now:            time.Now,
 	}
 }
@@ -146,7 +150,21 @@ func (e *daemonEnv) accountsPath(provider string, pool *config.PoolSettings) str
 	return filepath.Join(e.credentialPath, "accounts", provider+".json")
 }
 
-func (e *daemonEnv) noteStoredAccount(providerID account.ProviderID) {
+// noteSignIn makes the provider of a signed-in account ready and lists its
+// models at once: a new account can offer other models than the last listing
+// found.
+func (e *daemonEnv) noteSignIn(providerID account.ProviderID) {
+	e.renameMu.Lock()
+	defer e.renameMu.Unlock()
+	e.ensureSignedInProvider(providerID)
+	e.discovery.expire(string(providerID))
+	select {
+	case e.signedIn <- struct{}{}:
+	default:
+	}
+}
+
+func (e *daemonEnv) ensureSignedInProvider(providerID account.ProviderID) {
 	w, ok := loginWire(providerID)
 	if !ok {
 		return
@@ -354,6 +372,9 @@ func (e *daemonEnv) reconcileLocal(ctx context.Context) []string {
 				due = append(due, id)
 			}
 		}
+		if e.listsByAccount(id, p) && e.listingDue(id, p) {
+			due = append(due, id)
+		}
 	}
 	return due
 }
@@ -373,7 +394,23 @@ func (e *daemonEnv) syncCustomProvider(ctx context.Context, id string, p config.
 		doc.Providers[id] = current
 	}
 	e.saveDoc(id, p, doc, snap.Generation)
-	return current.DiscoveryEnabled() && e.refreshModels != nil && e.discovery.claim(id, current.BaseURL, len(current.Models) == 0, e.now())
+	return e.listingDue(id, current)
+}
+
+// listsByAccount reports whether provider id lists the models of a signed-in
+// account and has one to list them with. Without one it is not due, so the
+// first sign-in does not wait out a failed listing.
+func (e *daemonEnv) listsByAccount(id string, p config.Provider) bool {
+	if p.Wire != config.WireCodex && p.Wire != config.WireAntigravity {
+		return false
+	}
+	_, ok := modelSyncer{pool: e.pool}.leaseFor(id, p)
+	return ok
+}
+
+// listingDue claims the model listing of provider id when it is due.
+func (e *daemonEnv) listingDue(id string, p config.Provider) bool {
+	return p.DiscoveryEnabled() && e.refreshModels != nil && e.discovery.claim(id, p.BaseURL, len(p.Models) == 0, e.now())
 }
 
 // discover lists the models of providers ids, discoverWorkers at a time,
@@ -457,7 +494,8 @@ func (e *daemonEnv) storedKey(ctx context.Context, providerID account.ProviderID
 }
 
 // loop reconciles on every config change, so a provider added through the
-// management API serves at once, and on a timer for state outside the config.
+// management API serves at once, on every sign-in, and on a timer for state
+// outside the config.
 // Model listings run beside the loop, so a slow upstream never holds back
 // the next pass.
 func (e *daemonEnv) loop(ctx context.Context, changes <-chan struct{}) {
@@ -474,6 +512,8 @@ func (e *daemonEnv) loop(ctx context.Context, changes <-chan struct{}) {
 		case <-ctx.Done():
 			return
 		case <-changes:
+			pass()
+		case <-e.signedIn:
 			pass()
 		case <-ticker.C:
 			pass()

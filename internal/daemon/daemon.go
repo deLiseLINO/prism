@@ -863,8 +863,8 @@ func run(opts options) error {
 	var authService *auth.Service
 	if len(env.flows) > 0 {
 		sink := auth.NewFileSink(creds.file, env.repos, pool)
-		sink.OnStored(func(p account.ProviderID) {
-			env.noteStoredAccount(p)
+		sink.OnSignIn(func(p account.ProviderID) {
+			env.noteSignIn(p)
 			noteCredentials()
 		})
 		authService, err = auth.New(sink, env.flows, auth.Options{})

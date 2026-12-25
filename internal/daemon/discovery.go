@@ -101,6 +101,17 @@ func (l *discoveryLedger) release(id string) {
 	delete(l.inflight, id)
 }
 
+// expire makes provider id due again without touching a listing in flight.
+func (l *discoveryLedger) expire(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.entries[id]; !ok {
+		return
+	}
+	delete(l.entries, id)
+	l.saveLocked()
+}
+
 // forget drops everything known about provider id.
 func (l *discoveryLedger) forget(id string) {
 	l.mu.Lock()

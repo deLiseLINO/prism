@@ -24,15 +24,16 @@ type FileSink struct {
 	file     *store.FileCredentialStore
 	repos    map[account.ProviderID]*account.Repository
 	pool     PoolRegistrar
-	onStored func(account.ProviderID)
+	onSignIn func(account.ProviderID)
 }
 
 func NewFileSink(file *store.FileCredentialStore, repos map[account.ProviderID]*account.Repository, pool PoolRegistrar) *FileSink {
 	return &FileSink{file: file, repos: repos, pool: pool}
 }
 
-func (s *FileSink) OnStored(fn func(account.ProviderID)) {
-	s.onStored = fn
+// OnSignIn sets fn to run after a signed-in account is stored and registered.
+func (s *FileSink) OnSignIn(fn func(account.ProviderID)) {
+	s.onSignIn = fn
 }
 
 func AccountRowID(provider account.ProviderID, identity string) account.AccountID {
@@ -70,9 +71,6 @@ func (s *FileSink) Persist(ctx context.Context, provider account.ProviderID, cre
 			return account.Account{}, err
 		}
 	}
-	if s.onStored != nil {
-		s.onStored(provider)
-	}
 	for _, row := range rows {
 		if row.ID == id {
 			return row, nil
@@ -109,6 +107,9 @@ func (s *FileSink) replaceProviderAccounts(ctx context.Context, provider account
 
 func (s *FileSink) Register(a account.Account) {
 	s.pool.Register(a)
+	if s.onSignIn != nil {
+		s.onSignIn(a.Provider)
+	}
 }
 
 // Registered reports whether the provider has at least one durable account
