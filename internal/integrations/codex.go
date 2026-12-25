@@ -367,7 +367,7 @@ func upsertCodexRootRouting(content string, port int, journal codexRoutingJourna
 		}
 	}
 	if len(found) > 1 {
-		return content, journal, "prism: codex config has multiple root openai_base_url keys; apply left the file untouched"
+		return content, journal, repeatedKeyProblem("config.toml", "openai_base_url")
 	}
 
 	keyLine := "openai_base_url = " + tomlString(ProviderBaseUrl(port))
@@ -376,7 +376,7 @@ func upsertCodexRootRouting(content string, port int, journal codexRoutingJourna
 		i := found[0]
 		match := codexRootBaseUrlValueRe.FindStringSubmatch(lines[i])
 		if match == nil {
-			return content, journal, "prism: codex config has a root openai_base_url in a form prism cannot parse; apply left the file untouched"
+			return content, journal, unsupportedKeyProblem("config.toml", "openai_base_url")
 		}
 		value := match[1]
 		comment := ""
@@ -399,7 +399,7 @@ func upsertCodexRootRouting(content string, port int, journal codexRoutingJourna
 			lines[i] = keyLine
 		default:
 			if !force {
-				return content, journal, `prism: codex config sets a user-owned root openai_base_url; remove it, or select the prism provider with model_provider = "prism", then re-apply (file left untouched)`
+				return content, journal, "config.toml already has your own openai_base_url."
 			}
 			displaced := []string{lines[i]}
 			from := i
@@ -471,14 +471,14 @@ func upsertCodexRootCatalog(content string, catalogPath string, force bool, cata
 		}
 	}
 	if len(found) > 1 {
-		return content, "prism: codex config has multiple root model_catalog_json keys; apply left the file untouched"
+		return content, repeatedKeyProblem("config.toml", "model_catalog_json")
 	}
 	keyLine := "model_catalog_json = " + tomlString(catalogPath)
 	if len(found) == 1 {
 		i := found[0]
 		match := codexRootCatalogValueRe.FindStringSubmatch(lines[i])
 		if match == nil {
-			return content, "prism: codex config has a root model_catalog_json in a form prism cannot parse; apply left the file untouched"
+			return content, unsupportedKeyProblem("config.toml", "model_catalog_json")
 		}
 		comment := ""
 		if i > 0 && codexCommentLineRe.MatchString(lines[i-1]) {
@@ -486,7 +486,7 @@ func upsertCodexRootCatalog(content string, catalogPath string, force bool, cata
 		}
 		if comment != prismCatalogMarker && match[1] != catalogPath {
 			if !force {
-				return content, fmt.Sprintf("prism: codex config already selects a model catalog at %q; remove it, then re-apply (file left untouched)", match[1])
+				return content, fmt.Sprintf("config.toml already has your own model_catalog_json, %q.", match[1])
 			}
 			from := i
 			displaced := []string{lines[i]}
@@ -741,7 +741,7 @@ func applyCodexConfig(current string, port int, catalogPath string, force, curre
 	}
 	fenceLookup := FindFencedRegion(current, CodexFence)
 	if fenceLookup.Kind == FencedOrphaned {
-		return refusedTransform(DamagedFenceApply)
+		return refusedTransform(DamagedFence)
 	}
 	journal := codexRoutingJournal{}
 	catalogJournal := codexCatalogJournal{}
@@ -754,18 +754,18 @@ func applyCodexConfig(current string, port int, catalogPath string, force, curre
 
 	provider, hasProvider, parseable := codexRootModelProvider(current)
 	if !parseable {
-		return refusedTransform("prism: codex config has a root model_provider in a form prism cannot parse; apply left the file untouched")
+		return refusedTransform(unsupportedKeyProblem("config.toml", "model_provider"))
 	}
 	if hasProvider && provider != "openai" && provider != "prism" {
 		if !force {
-			return forceableTransform(fmt.Sprintf("prism: codex config selects the external model_provider %q; apply left the file untouched", provider))
+			return forceableTransform(fmt.Sprintf("config.toml already selects another model_provider, %q.", provider))
 		}
 		if provider == "prism" {
 			return refusedTransform("prism: codex config provider selection is already prism; apply left the file untouched")
 		}
 		switched, displaced, ok := switchCodexProviderSelection(current)
 		if !ok {
-			return refusedTransform(fmt.Sprintf("prism: codex config selects the external model_provider %q in a form prism cannot switch; remove it first (file left untouched)", provider))
+			return refusedTransform(fmt.Sprintf("config.toml selects model_provider %q in a form Prism can't switch. Remove that line, then try again.", provider))
 		}
 		providerJournal.displaced = displaced
 		current = switched
@@ -800,7 +800,7 @@ func codexRollbackTransform(catalogPath string) func(current string) ConfigTrans
 		lookup := FindFencedRegion(current, CodexFence)
 		switch lookup.Kind {
 		case FencedOrphaned:
-			return refusedTransform(DamagedFenceRollback)
+			return refusedTransform(DamagedFence)
 		case FencedAbsent:
 			if catalogPath == "" {
 				return nextTransform(current, false)
@@ -832,7 +832,7 @@ func codexRecoveryRollbackTransform(catalogPath string) func(current string) Con
 		}
 		lookup := FindFencedRegion(current, CodexFence)
 		if lookup.Kind == FencedOrphaned {
-			return refusedTransform(DamagedFenceRollback)
+			return refusedTransform(DamagedFence)
 		}
 		next, changed := RemoveFencedBlock(current, CodexFence)
 		endpoint := ""
@@ -871,7 +871,7 @@ func codexManagedRead(content string) ManagedRead {
 	case FencedAbsent:
 		return ManagedRead{Kind: ManagedAbsent}
 	case FencedOrphaned:
-		return ManagedRead{Kind: ManagedDamaged, Reason: DamagedFenceApply}
+		return ManagedRead{Kind: ManagedDamaged, Reason: DamagedFence}
 	}
 	endpoint, ok := ParseTomlStringField(lookup.Region.Inner, "base_url")
 	if !ok {
@@ -894,8 +894,8 @@ func writeCodexConfig(options CodexOptions, force bool) WriteOutcome {
 	unlock := lockMutation(options.ConfigPath)
 	defer unlock()
 	models, refusal := resolveModels(options.Models, options.ModelsSource, Codex)
-	if refusal != "" {
-		return WriteOutcome{Kind: OutcomeRefused, Reason: refusal}
+	if refusal != nil {
+		return *refusal
 	}
 	catalogPath := ""
 	var side map[string]fileState
@@ -1037,8 +1037,8 @@ func (c *CodexIntegration) RefreshCatalog() error {
 	unlock := lockMutation(c.configPath)
 	defer unlock()
 	models, refusal := resolveModels(c.models, c.modelsSrc, c.id)
-	if refusal != "" {
-		return errors.New(refusal)
+	if refusal != nil {
+		return errors.New(refusal.Reason)
 	}
 	if len(models) == 0 {
 		return nil

@@ -107,7 +107,6 @@ describe('confirmed integration recovery', () => {
     const apply = vi.spyOn(api, 'integrationApply')
     await mount()
     expect(card().textContent).toContain('cannot read config: permission denied')
-    expect(card().textContent).toContain('Confirmation cannot bypass this problem')
     expect(button('Apply').disabled).toBe(true)
     expect(button('Rollback').disabled).toBe(true)
     expect(card().querySelector('[role=alertdialog]')).toBeNull()
@@ -193,6 +192,35 @@ describe('confirmed integration recovery', () => {
     const paths = Array.from(element.querySelectorAll('.lrow-note')).find((node) => node.textContent?.includes('Bulk operation backups'))
     expect(Array.from(paths?.querySelectorAll('dd') ?? []).map((node) => node.textContent)).toEqual(['/saved/first.bak', '/saved/second.bak'])
     expect(element.textContent).toContain('write refused')
+  })
+})
+
+describe('apply without any model', () => {
+  const idle = { managed: false, drift: false, conflict: undefined } as const
+  const reason = 'Prism has no models to add to opencode. Add a provider, then apply again.'
+
+  it('leads from a refused Apply to Providers', async () => {
+    rows = [status({ ...idle, id: 'opencode', enabled: false })]
+    vi.spyOn(api, 'integrationApply').mockResolvedValue({ ok: false, id: 'opencode', reason, code: 'no_models' })
+    await mount()
+    await click('Apply')
+    expect(card().querySelector('[role=alert]')?.textContent).toContain(reason)
+    await click('Open Providers')
+    expect(window.location.hash).toContain('providers')
+  })
+
+  it('shows a refused auto-apply without any click', async () => {
+    rows = [status({ ...idle, id: 'opencode', lastRefusal: { reason, code: 'no_models' } })]
+    await mount()
+    expect(card().querySelector('[role=alert]')?.textContent).toContain(reason)
+    expect(button('Open Providers').disabled).toBe(false)
+  })
+
+  it('offers Providers only when that is where the fix is', async () => {
+    rows = [status({ ...idle, lastRefusal: { reason: 'models.yml is indented with tabs.' } })]
+    await mount()
+    expect(card().textContent).toContain('models.yml is indented with tabs.')
+    expect(card().textContent).not.toContain('Open Providers')
   })
 })
 

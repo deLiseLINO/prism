@@ -70,5 +70,8 @@ func (s *Server) integrationToggle(w http.ResponseWriter, r *http.Request) {
 		writeConfigError(w, err)
 		return
 	}
+	if body.Enabled {
+		s.ints.AutoApply(id)
+	}
 	writeJSON(w, http.StatusOK, IntegrationToggleResponse{Generation: updated.Generation, Enabled: updated.Config.Integrations[string(id)].Enabled})
 }

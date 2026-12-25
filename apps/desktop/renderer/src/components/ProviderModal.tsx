@@ -120,10 +120,10 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
       }
       error={
         task.error !== null ? (
-          <Banner tone="error" title={task.error instanceof ApiError && task.error.code === 'rename_incomplete' ? 'Rename saved, data still moving' : 'Save failed'}>
+          <Banner tone="error" title={task.error instanceof ApiError && task.error.code === 'rename_incomplete' ? 'Rename saved, data still moving' : 'Couldn’t save the provider'}>
             {describeError(task.error)}
             {(task.error instanceof ApiError && task.error.code === 'stale_generation') || task.error instanceof EditConflict ? (
-              <Button tone="ghost" size="sm" onClick={() => onSaved(existing?.id ?? id.trim())}>Re-fetch configuration</Button>
+              <Button tone="ghost" size="sm" onClick={() => onSaved(existing?.id ?? id.trim())}>Reload settings</Button>
             ) : null}
           </Banner>
         ) : undefined

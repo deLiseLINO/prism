@@ -6,6 +6,7 @@
 package integrations
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -237,5 +238,9 @@ func syncDir(d *os.File) error {
 }
 
 func failureReason(scope string, err error) string {
+	var problem configProblem
+	if errors.As(err, &problem) {
+		return string(problem)
+	}
 	return fmt.Sprintf("prism: %s failed: %s", scope, err)
 }

@@ -41,7 +41,7 @@ export function InstallCell({ status, onChanged }: InstallCellProps): JSX.Elemen
     const reply = await installTask.run(() => bridge.agents.install({ id: status.id }))
     if (reply === undefined) return
     if (!reply.ok) {
-      setActionError(reply.reason === '' ? 'install refused without a reason' : reply.reason)
+      setActionError(reply.reason === '' ? 'The install did not start. Look in prism.log.' : reply.reason)
       return
     }
     setActionError(null)
@@ -52,7 +52,7 @@ export function InstallCell({ status, onChanged }: InstallCellProps): JSX.Elemen
     const reply = await updateTask.run(() => bridge.agents.update({ id: status.id }))
     if (reply === undefined) return
     if (!reply.ok) {
-      setActionError(reply.reason === '' ? 'update refused without a reason' : reply.reason)
+      setActionError(reply.reason === '' ? 'The update did not start. Look in prism.log.' : reply.reason)
       return
     }
     setActionError(null)
@@ -85,9 +85,9 @@ export function InstallCell({ status, onChanged }: InstallCellProps): JSX.Elemen
           {source}
         </span>
       ) : (
-        <span className="int-install__state int-install__state--absent">
+        <span className="int-install__state int-install__state--absent" title={`Prism found no ${status.id} command on PATH`}>
           <span className="dot dot-muted" aria-hidden="true" />
-          not installed
+          app not found
         </span>
       )}
       <span className="int-install__actions">

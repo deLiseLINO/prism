@@ -50,12 +50,21 @@ export interface HostAutoSyncWrite {
 
 export type IntegrationConflict = 'journal'
 
+// Set when the fix lives outside the client config, so the UI can link to it.
+export type IntegrationRefusalCode = 'no_models'
+
+export interface IntegrationRefusal {
+  readonly reason: string
+  readonly code?: IntegrationRefusalCode
+}
+
 export type IntegrationApplyResult =
   | { readonly ok: true; readonly id: IntegrationId; readonly backup?: string; readonly backups?: readonly string[] }
   | {
       readonly ok: false
       readonly id: IntegrationId
       readonly reason: string
+      readonly code?: IntegrationRefusalCode
       readonly retryable?: boolean
       readonly conflict?: IntegrationConflict
       readonly backup?: string
@@ -73,6 +82,7 @@ export interface IntegrationStatus {
   readonly detail: string
   readonly conflict?: IntegrationConflict
   readonly blocked?: boolean
+  readonly lastRefusal?: IntegrationRefusal
 }
 
 export interface IntegrationsView {

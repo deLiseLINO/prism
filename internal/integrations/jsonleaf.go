@@ -213,10 +213,18 @@ func parseJSONObject(text string) (*jsonNode, error) {
 	}
 	return n, nil
 }
+func jsonObjectProblem(file, key string) string {
+	return "In " + file + ", `" + key + "` must be an object. Fix it, then try again."
+}
+
+func jsonStringProblem(file, key string) string {
+	return "In " + file + ", `" + key + "` must be text in quotes. Fix it, then try again."
+}
+
 func jsonContainer(text, key, label string) (*jsonNode, *jsonNode, string) {
 	root, err := parseJSONObject(text)
 	if err != nil {
-		return nil, nil, "prism: " + label + " patch refused: " + err.Error()
+		return nil, nil, label + " can't be read: " + err.Error() + ". Fix the file, then try again."
 	}
 	if root == nil {
 		return nil, nil, ""
@@ -224,7 +232,7 @@ func jsonContainer(text, key, label string) (*jsonNode, *jsonNode, string) {
 	for _, m := range root.members {
 		if m.key == key {
 			if !m.value.object {
-				return root, nil, "prism: " + label + " patch refused: " + key + " is not an object"
+				return root, nil, jsonObjectProblem(label, key)
 			}
 			return root, m.value, ""
 		}
@@ -351,7 +359,7 @@ func UpsertJSONBlockLeaf(text, containerKey, leafKey, fileLabel string, renderBo
 	value := strings.TrimSpace(body[pos+1:])
 	if container != nil {
 		if m, ok := jsonFind(container, leafKey); ok && !m.value.object {
-			return jsonPatchRefused("prism: " + fileLabel + " patch refused: " + leafKey + " is not an object")
+			return jsonPatchRefused(jsonObjectProblem(fileLabel, leafKey))
 		}
 		return jsonResult(text, jsonUpsert(text, container, leafKey, value))
 	}
@@ -407,7 +415,7 @@ func ReadJSONBlockLeaf(text, containerKey, leafKey, fileLabel, endpointKey strin
 		return JSONLeafRead{Kind: jsonLeafAbsent}
 	}
 	if !m.value.object {
-		return JSONLeafRead{Kind: jsonLeafRefused, Reason: "prism: " + fileLabel + " patch refused: " + leafKey + " is not an object"}
+		return JSONLeafRead{Kind: jsonLeafRefused, Reason: jsonObjectProblem(fileLabel, leafKey)}
 	}
 	return JSONLeafRead{Kind: jsonLeafPresent, Endpoint: jsonEndpoint(text, m.value, endpointKey)}
 }
@@ -425,7 +433,7 @@ func UpsertJSONScalarKeysForced(text, containerKey, fileLabel string, entries []
 		if m, ok := jsonFind(container, e.Key); ok {
 			var s string
 			if json.Unmarshal([]byte(text[m.value.start:m.value.end]), &s) != nil {
-				return jsonPatchRefused("prism: " + fileLabel + " patch refused: " + e.Key + " is not a string")
+				return jsonPatchRefused(jsonStringProblem(fileLabel, containerKey+"."+e.Key))
 			}
 			if s == e.Value {
 				owned = true
@@ -435,7 +443,7 @@ func UpsertJSONScalarKeysForced(text, containerKey, fileLabel string, entries []
 		}
 	}
 	if len(foreign) > 0 && !owned && !force {
-		return jsonPatchForceable("prism: " + fileLabel + " patch refused: user-owned settings " + strings.Join(foreign, ", "))
+		return jsonPatchForceable(fileLabel + " already has your own values for " + strings.Join(foreign, ", ") + ".")
 	}
 	next := text
 	if container == nil {

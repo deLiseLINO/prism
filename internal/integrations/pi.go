@@ -164,8 +164,8 @@ func (p *PiIntegration) applyWith(force bool) ApplyResult {
 		return ToApplyResult(p.id, recoveryRefusal("pi apply", err))
 	}
 	models, refusal := resolveModels(p.models, p.modelsSrc, p.id)
-	if refusal != "" {
-		return ApplyResult{OK: false, ID: p.id, Reason: refusal}
+	if refusal != nil {
+		return ToApplyResult(p.id, *refusal)
 	}
 	unlock := lockMutation(configPath)
 	defer unlock()

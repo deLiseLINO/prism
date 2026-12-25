@@ -95,8 +95,8 @@ func WriteOmpConfig(io FileIO, options OmpOptions) WriteOutcome {
 
 func writeOmpConfig(io FileIO, options OmpOptions, force bool) WriteOutcome {
 	models, refusal := resolveModels(options.Models, options.ModelsSource, Omp)
-	if refusal != "" {
-		return WriteOutcome{Kind: OutcomeRefused, Reason: refusal}
+	if refusal != nil {
+		return *refusal
 	}
 	unlock := lockMutation(options.ModelsPath)
 	defer unlock()

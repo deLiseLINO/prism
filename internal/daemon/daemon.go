@@ -131,7 +131,7 @@ func (m modelSyncer) RemoteModels(ctx context.Context, id string, p config.Provi
 	if p.Wire == config.WireAntigravity {
 		lease, ok := m.leaseFor(id, p)
 		if !ok || m.refresher == nil {
-			return management.ModelListing{}, fmt.Errorf("provider %s has no active account to list models for", id)
+			return management.ModelListing{}, noAccountToList(id)
 		}
 		cred, err := m.refresher.Credential(ctx, lease)
 		if err != nil {
@@ -172,7 +172,7 @@ func (m modelSyncer) remoteModels(ctx context.Context, id string, p config.Provi
 func (m modelSyncer) remoteModelsPooled(ctx context.Context, id string, p config.Provider) ([]listedModel, error) {
 	lease, ok := m.leaseFor(id, p)
 	if !ok {
-		return nil, fmt.Errorf("provider %s has no active account to list models for", id)
+		return nil, noAccountToList(id)
 	}
 	if m.refresher == nil {
 		return nil, fmt.Errorf("provider %s model sync is not wired: no credential refresher", id)
@@ -242,7 +242,7 @@ func (m modelSyncer) leaseFor(id string, p config.Provider) (account.Lease, bool
 
 func (m modelSyncer) remoteModelsCustom(ctx context.Context, id string, p config.Provider) ([]listedModel, error) {
 	if p.BaseURL == "" {
-		return nil, fmt.Errorf("provider %s has no baseURL to list models from", id)
+		return nil, fmt.Errorf("Provider %s has no address to load models from. Add one, then refresh.", id)
 	}
 	blob, _, err := m.creds.file.GetCustomDefaultSecret(ctx, account.ProviderID(id), p.APIKeyRef)
 	if err != nil {
@@ -254,12 +254,11 @@ func (m modelSyncer) remoteModelsCustom(ctx context.Context, id string, p config
 	}
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, listingUnreachable(p.BaseURL, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return nil, fmt.Errorf("upstream %s: %s", p.BaseURL, strings.TrimSpace(string(body)))
+		return nil, listingRejected(p.BaseURL, resp)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

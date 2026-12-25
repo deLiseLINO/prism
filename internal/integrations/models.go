@@ -142,24 +142,33 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
+// CodeNoModels marks a refusal the user fixes on the Providers page: no
+// enabled provider has an enabled model.
+const CodeNoModels = "no_models"
+
 // resolveModels picks the model list a client config carries. A configured
 // live source that advertises nothing is a named refusal: hardcoded fallback
 // ids are rejected by the daemon's ingress, so writing them would point the
 // client at models it can never call.
-func resolveModels(fallback []Model, src func() []Model, id ID) ([]Model, string) {
+func resolveModels(fallback []Model, src func() []Model, id ID) ([]Model, *WriteOutcome) {
 	if src == nil {
-		return fallback, ""
+		return fallback, nil
 	}
 	if models := src(); len(models) > 0 {
-		return models, ""
+		return models, nil
 	}
-	return nil, "prism: " + string(id) + " apply refused — live models source is empty; refusing rather than writing fallback model ids the daemon rejects"
+	return nil, &WriteOutcome{
+		Kind:   OutcomeRefused,
+		Code:   CodeNoModels,
+		Reason: "Prism has no models to add to " + string(id) + ". Add a provider, or turn on models in an existing one, then apply again.",
+	}
 }
 
 type ApplyResult struct {
 	OK        bool     `json:"ok"`
 	ID        ID       `json:"id"`
 	Reason    string   `json:"reason,omitempty"`
+	Code      string   `json:"code,omitempty"`
 	Retryable bool     `json:"retryable,omitempty"`
 	Conflict  string   `json:"conflict,omitempty"`
 	Backup    string   `json:"backup,omitempty"`
@@ -179,6 +188,14 @@ type Status struct {
 	Detail     string  `json:"detail"`
 	Conflict   string  `json:"conflict,omitempty"`
 	Blocked    bool    `json:"blocked,omitempty"`
+	// LastRefusal is why the latest automatic apply left the config alone. It
+	// is absent once an apply succeeds or auto-apply is off.
+	LastRefusal *Refusal `json:"lastRefusal,omitempty"`
+}
+
+type Refusal struct {
+	Reason string `json:"reason"`
+	Code   string `json:"code,omitempty"`
 }
 
 func strPtr(s string) *string {

@@ -90,7 +90,7 @@ export function RenameChanges({ from, rename }: { readonly from: string; readonl
           ))}
         </Banner>
       ) : current && preview.kind === 'failed' ? (
-        <Banner tone="error" title="Check failed">{describeError(preview.error)}</Banner>
+        <Banner tone="error" title="Couldn’t check the new ID">{describeError(preview.error)}</Banner>
       ) : current && preview.kind === 'ready' ? (
         <RenamePlan from={from} preview={preview.response} />
       ) : (

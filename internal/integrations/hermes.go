@@ -100,8 +100,8 @@ func (h *HermesIntegration) ApplyForced() ApplyResult { return h.applyWith(true)
 
 func (h *HermesIntegration) applyWith(force bool) ApplyResult {
 	models, refusal := resolveModels(h.models, h.modelsSrc, h.id)
-	if refusal != "" {
-		return ApplyResult{OK: false, ID: h.id, Reason: refusal}
+	if refusal != nil {
+		return ToApplyResult(h.id, *refusal)
 	}
 	configPath := h.paths()
 	unlock := lockMutation(configPath)

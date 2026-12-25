@@ -214,7 +214,7 @@ func (c *ClaudeIntegration) applyWith(force bool) ApplyResult {
 		var conflict *journalConflictError
 		if force && errors.As(err, &conflict) {
 			if cache.Present && !json.Valid([]byte(cache.Text)) {
-				return refuse(fmt.Errorf("gateway cache is not valid JSON"))
+				return refuse(errGatewayCacheUnreadable)
 			}
 			side := map[string]fileState{c.cachePath(): {Present: true, Text: RenderClaudeGatewayCache(ClaudeBaseURL(c.port), c.currentModels(), c.nowMS())}}
 			outcome, recoveryErr := recoverRestorationUnlocked(c.io, c.paths(), []string{c.envJournalPath(), c.cacheJournalPath()}, []string{c.cachePath()}, claudeTransform(c.port, c.currentModels(), true), side, false)
@@ -235,11 +235,11 @@ func (c *ClaudeIntegration) applyWith(force bool) ApplyResult {
 			BaseURL string `json:"baseUrl"`
 		}
 		if json.Unmarshal([]byte(cache.Text), &value) != nil {
-			return refuse(fmt.Errorf("gateway cache is not valid JSON"))
+			return refuse(errGatewayCacheUnreadable)
 		}
 		endpoint = value.BaseURL
 		if endpoint != "" && endpoint != ClaudeBaseURL(c.port) && !c.cacheOwned(journal, cache) && !force {
-			result := refuse(fmt.Errorf("gateway cache belongs to endpoint %s", endpoint))
+			result := refuse(configProblem(fmt.Sprintf("gateway-models.json already holds models from another address, %s.", endpoint)))
 			result.Retryable = true
 			return result
 		}
@@ -393,7 +393,7 @@ func (c *ClaudeIntegration) Status() Status {
 	}
 	if cache.Present && !json.Valid([]byte(cache.Text)) {
 		status.Blocked = true
-		status.Detail = "prism: gateway cache is not valid JSON"
+		status.Detail = errGatewayCacheUnreadable.Error()
 		return status
 	}
 	raw, _, err := c.io.ReadText(c.paths())
@@ -438,7 +438,7 @@ func (c *ClaudeIntegration) rollbackWith(force bool) ApplyResult {
 		return ApplyResult{ID: c.id, Reason: failureReason("claude rollback", err)}
 	}
 	if cache.Present && !json.Valid([]byte(cache.Text)) {
-		return ApplyResult{ID: c.id, Reason: "prism: gateway cache is not valid JSON"}
+		return ApplyResult{ID: c.id, Reason: errGatewayCacheUnreadable.Error()}
 	}
 	j, err := c.inheritedJournal(raw, cache)
 	if err == nil {

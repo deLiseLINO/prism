@@ -77,7 +77,7 @@ func TestYamlLeafNormalizesEmptyFlowProviders(t *testing.T) {
 
 func TestYamlLeafRefusesNonEmptyFlow(t *testing.T) {
 	res := UpsertProviderLeaf("providers: {openai: {api: x}}\n", "prism", NewOmpSpec(testPort, testModels()))
-	if res.Kind != "refused" || !strings.Contains(res.Reason, "flow-style value") {
+	if res.Kind != "refused" || !strings.Contains(res.Reason, "models.yml has `providers` written on one line") {
 		t.Fatalf("expected flow refusal for non-empty mapping, got %+v", res)
 	}
 }
@@ -94,7 +94,7 @@ func TestYamlLeafRemoveLeavesEmptyFlowUntouched(t *testing.T) {
 
 func TestYamlLeafRefusesTabs(t *testing.T) {
 	res := UpsertProviderLeaf("providers:\n\topenai:\n\t\t models: []\n", "prism", NewOmpSpec(testPort, testModels()))
-	if res.Kind != "refused" || !strings.Contains(res.Reason, "tab indentation") {
+	if res.Kind != "refused" || !strings.Contains(res.Reason, "models.yml is indented with tabs") {
 		t.Fatalf("expected tab refusal, got %+v", res)
 	}
 }
@@ -102,7 +102,7 @@ func TestYamlLeafRefusesTabs(t *testing.T) {
 func TestYamlLeafRefusesDuplicateTop(t *testing.T) {
 	src := "providers:\n  a: {}\n---\nproviders:\n  b: {}\n"
 	res := UpsertProviderLeaf(src, "prism", NewOmpSpec(testPort, testModels()))
-	if res.Kind != "refused" || !strings.Contains(res.Reason, "duplicate") {
+	if res.Kind != "refused" || !strings.Contains(res.Reason, "more than one `providers` section") {
 		t.Fatalf("expected duplicate refusal, got %+v", res)
 	}
 }

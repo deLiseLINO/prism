@@ -58,7 +58,7 @@ describe('add account modal', () => {
     await nextPoll()
     await nextPoll()
     expect(document.body.textContent).toContain('Trying again')
-    expect(document.body.textContent).not.toContain('Authorization failed')
+    expect(document.body.textContent).not.toContain('Couldn’t sign in')
 
     await nextPoll()
     expect(document.body.textContent).toContain('Authorized')
@@ -73,7 +73,7 @@ describe('add account modal', () => {
     await nextPoll()
 
     expect(status).toHaveBeenCalledTimes(1)
-    expect(document.body.textContent).toContain('Authorization failed')
+    expect(document.body.textContent).toContain('Couldn’t sign in')
     expect(button('Start another login')).toBeDefined()
   })
 

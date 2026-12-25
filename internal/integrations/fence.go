@@ -30,8 +30,7 @@ type FencedLookup struct {
 	Region FencedRegion
 }
 
-const DamagedFenceApply = "prism: managed fence is damaged (orphaned markers); apply refuses to guess the block extent and left the file untouched"
-const DamagedFenceRollback = "prism: managed fence is damaged (orphaned markers); rollback left the file untouched"
+const DamagedFence = "Prism's section in the config file needs exactly one start line and one end line, in that order. Fix those lines, or delete the whole section, then try again. The file was not changed."
 
 func FindFencedRegion(content string, fence Fence) FencedLookup {
 	begins := indicesOf(content, fence.Begin)
@@ -88,7 +87,7 @@ func UpsertFencedBlock(content string, fence Fence, body string) FencedUpsert {
 	lookup := FindFencedRegion(content, fence)
 	switch lookup.Kind {
 	case FencedOrphaned:
-		return FencedUpsert{Kind: "refused", Reason: DamagedFenceApply}
+		return FencedUpsert{Kind: "refused", Reason: DamagedFence}
 	case FencedFound:
 		if lookup.Region.Inner == canonical {
 			return FencedUpsert{Kind: "written", Next: content, Changed: false}

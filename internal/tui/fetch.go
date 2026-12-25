@@ -308,7 +308,11 @@ func ApplyIntegrationCmd(client Client, id string) tea.Cmd {
 		if err != nil {
 			return IntegrationApplyResultMsg{ID: id, OK: false, Err: fmt.Errorf("failed to apply integration: %w", err)}
 		}
-		return IntegrationApplyResultMsg{ID: id, OK: result.OK, Reason: result.Reason}
+		reason := result.Reason
+		if result.Retryable && result.Conflict == "" {
+			reason += " To replace it, run prism integrations apply " + id + " --force."
+		}
+		return IntegrationApplyResultMsg{ID: id, OK: result.OK, Reason: reason}
 	}
 }
 

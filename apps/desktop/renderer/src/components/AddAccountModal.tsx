@@ -221,7 +221,7 @@ export function AddAccountModal({
       }
       error={
         toast !== null ? (
-          <ErrorToast title="Login failed to start" detail={toast} onClose={() => setToast(null)} />
+          <ErrorToast title="Couldn’t start the sign-in" detail={toast} onClose={() => setToast(null)} />
         ) : undefined
       }
     >
@@ -282,7 +282,7 @@ export function AddAccountModal({
       ) : null}
       {failed ? (
         <DialogSection>
-          <Banner tone="error" title="Authorization failed">
+          <Banner tone="error" title="Couldn’t sign in">
             Start a new login to retry.
           </Banner>
         </DialogSection>

@@ -113,7 +113,7 @@ func TestCodexApplyRefusesForeignCatalogKey(t *testing.T) {
 	foreign := "model = \"gpt-5.2\"\nmodel_catalog_json = \"/other/catalog.json\"\n\n[features]\nfast_mode = false\n"
 	configPath := tempFile(t, dir, "config.toml", foreign)
 	outcome := WriteCodexConfig(CodexOptions{ConfigPath: configPath, Port: testPort, Models: DefaultPrismModels})
-	if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "model catalog") {
+	if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "model_catalog_json") {
 		t.Fatalf("apply: %+v", outcome)
 	}
 	if got := readFile(t, configPath); got != foreign {
@@ -177,10 +177,10 @@ func TestCodexDamagedFenceRefusesByName(t *testing.T) {
 	configPath := tempFile(t, dir, "config.toml", userToml)
 	damaged := userToml + CodexFence.Begin + "\n[model_providers.stale]\n"
 	writeFileOrDie(t, configPath, damaged)
-	if outcome := WriteCodexConfig(CodexOptions{ConfigPath: configPath, Port: testPort}); outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "damaged") {
+	if outcome := WriteCodexConfig(CodexOptions{ConfigPath: configPath, Port: testPort}); outcome.Kind != OutcomeRefused || outcome.Reason != DamagedFence {
 		t.Fatalf("apply on damaged fence: %+v", outcome)
 	}
-	if outcome := StripCodexConfig(LocalIO{}, configPath); outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "damaged") {
+	if outcome := StripCodexConfig(LocalIO{}, configPath); outcome.Kind != OutcomeRefused || outcome.Reason != DamagedFence {
 		t.Fatalf("rollback on damaged fence: %+v", outcome)
 	}
 	if got := readFile(t, configPath); got != damaged {
@@ -241,7 +241,7 @@ func TestCodexApplyRefusesUserOwnedRootBaseUrl(t *testing.T) {
 		dir := t.TempDir()
 		configPath := tempFile(t, dir, "config.toml", seed)
 		outcome := WriteCodexConfig(CodexOptions{ConfigPath: configPath, Port: testPort})
-		if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "user-owned") {
+		if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "your own openai_base_url") {
 			t.Fatalf("%s: expected user-owned refusal, got %+v", name, outcome)
 		}
 		if got := readFile(t, configPath); got != seed {
@@ -313,7 +313,7 @@ func TestCodexApplyRefusesMultipleRootBaseUrls(t *testing.T) {
 	seed := "openai_base_url = \"http://127.0.0.1:1/v1\"\nopenai_base_url = \"http://127.0.0.1:2/v1\"\n\n[features]\n"
 	configPath := tempFile(t, dir, "config.toml", seed)
 	outcome := WriteCodexConfig(CodexOptions{ConfigPath: configPath, Port: testPort})
-	if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "multiple root openai_base_url") {
+	if outcome.Kind != OutcomeRefused || !contains(outcome.Reason, "openai_base_url more than once") {
 		t.Fatalf("multiple keys apply: %+v", outcome)
 	}
 	if got := readFile(t, configPath); got != seed {

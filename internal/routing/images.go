@@ -75,7 +75,7 @@ func (g *Images) generate(ctx context.Context, target provider.Target, f executi
 			if errors.As(err, &unavailable) && unavailable.Failure != nil {
 				return fail(*unavailable.Failure)
 			}
-			return fail(canon.Failure{Reason: canon.FailAccountUnavailable, Message: err.Error()})
+			return fail(canon.Failure{Reason: canon.FailAccountUnavailable, Message: noAccountMessage(target.Provider, err)})
 		}
 		return fail(canon.Failure{Reason: canon.FailUnknown, Message: fmt.Sprintf("routing: acquire failed: %v", err)})
 	}

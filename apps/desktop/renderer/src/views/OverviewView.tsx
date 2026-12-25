@@ -294,7 +294,7 @@ function VisionSidecarRows({
               />
               {task.error !== null ? (
                 <div className="lrow-confirm">
-                  <Banner tone="error" title="Sidecar change failed">
+                  <Banner tone="error" title="Couldn’t change the sidecar">
                     {describeError(task.error)}
                   </Banner>
                 </div>
@@ -385,7 +385,7 @@ function ContextWindowRows({
               />
               {task.error !== null ? (
                 <div className="lrow-confirm">
-                  <Banner tone="error" title="Default window change failed">
+                  <Banner tone="error" title="Couldn’t change the default window">
                     {describeError(task.error)}
                   </Banner>
                 </div>

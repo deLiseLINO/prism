@@ -132,13 +132,13 @@ export function ConnectLinkDialog({ link, host, onCancel, onAdded, onBusyChange 
       }
       error={
         preview.error !== null ? (
-          <Banner tone="error" title={preview.error instanceof ApiError && preview.error.code === 'invalid_link' ? 'This link is not valid' : 'Link check failed'}>
+          <Banner tone="error" title={preview.error instanceof ApiError && preview.error.code === 'invalid_link' ? 'This link is not valid' : 'Couldn’t check the link'}>
             {describeError(preview.error)}
           </Banner>
         ) : problem !== null ? (
           <Banner tone="error" title="Provider already exists">{problem}</Banner>
         ) : apply.error !== null ? (
-          <Banner tone="error" title={apply.error instanceof ApiError && apply.error.code === 'already_exists' ? 'Provider already exists' : 'Add failed'}>
+          <Banner tone="error" title={apply.error instanceof ApiError && apply.error.code === 'already_exists' ? 'Provider already exists' : 'Couldn’t add the provider'}>
             {describeError(apply.error)}
           </Banner>
         ) : undefined

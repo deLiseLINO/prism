@@ -4,6 +4,7 @@ import type {
   AgentsView,
   IntegrationApplyResult,
   IntegrationId,
+  IntegrationRefusal,
   IntegrationStatus,
   IntegrationToggleResponse,
   IntegrationsView as IntegrationsViewData,
@@ -16,16 +17,16 @@ import { useExperimentalFlags } from '../experimental'
 import { bridge } from '../bridge'
 import { api } from '../api'
 import { saveConfig } from '../configEdits'
+import { navigateTo } from '../routing'
 import { useAsync, useTask, describeError } from '../useAsync'
 import type { UseTaskResult } from '../useAsync'
 
 
 
-export type RowState = 'managed' | 'unmanaged' | 'uninstalled' | 'drift' | 'blocked' | 'damaged' | 'conflict'
+export type RowState = 'managed' | 'unmanaged' | 'uninstalled' | 'drift' | 'blocked' | 'conflict'
 
 export function rowState(status: IntegrationStatus): RowState {
   if (status.blocked === true) return 'blocked'
-  if (status.detail.includes('fence') && status.detail.includes('damag')) return 'damaged'
   if (!status.installed) return 'uninstalled'
   if (status.conflict === 'journal') return 'conflict'
   if (status.drift) return 'drift'
@@ -70,12 +71,12 @@ function savedPaths(result: IntegrationApplyResult): readonly string[] {
 export function applyTargets(list: readonly IntegrationStatus[]): readonly IntegrationStatus[] {
   return list.filter((status) => {
     const state = rowState(status)
-    return status.installed && state !== 'blocked' && state !== 'damaged' && state !== 'conflict' && state !== 'managed'
+    return status.installed && state !== 'blocked' && state !== 'conflict' && state !== 'managed'
   })
 }
 
 export function rollbackTargets(list: readonly IntegrationStatus[]): readonly IntegrationStatus[] {
-  return list.filter((status) => status.installed && status.managed && rowState(status) !== 'blocked' && rowState(status) !== 'damaged' && rowState(status) !== 'conflict')
+  return list.filter((status) => status.installed && status.managed && rowState(status) !== 'blocked' && rowState(status) !== 'conflict')
 }
 
 export function visibleIntegrations(list: readonly IntegrationStatus[], showOtherAgents: boolean): readonly IntegrationStatus[] {
@@ -88,8 +89,46 @@ const stateTone: Record<RowState, 'ok' | 'warn' | 'danger' | 'muted'> = {
   uninstalled: 'muted',
   drift: 'warn',
   blocked: 'danger',
-  damaged: 'danger',
   conflict: 'warn',
+}
+
+const stateLabel: Record<RowState, string> = {
+  managed: 'managed',
+  unmanaged: 'unmanaged',
+  uninstalled: 'not found',
+  drift: 'Needs update',
+  blocked: 'Can’t edit',
+  conflict: 'Needs repair',
+}
+
+interface RefusalNote {
+  readonly title: string
+  readonly refusals: readonly IntegrationRefusal[]
+}
+
+function refusalText(refusal: IntegrationRefusal): string {
+  return refusal.reason === '' ? 'Prism gave no reason. Look in prism.log.' : refusal.reason
+}
+
+function RefusalBanner({ note, onDismiss }: { readonly note: RefusalNote; readonly onDismiss?: () => void }): JSX.Element {
+  return (
+    <div className="lrow-note" role="alert">
+      <div className="lrow-note__body">
+        <p className="lrow-note__title">{note.title}</p>
+        {note.refusals.map((refusal, index) => <p key={index}>{refusalText(refusal)}</p>)}
+      </div>
+      {note.refusals.some((refusal) => refusal.code === 'no_models') ? (
+        <Button tone="primary" size="sm" onClick={() => navigateTo('providers')}>
+          Open Providers
+        </Button>
+      ) : null}
+      {onDismiss !== undefined ? (
+        <button type="button" className="lrow-note__close" aria-label="Dismiss" onClick={onDismiss}>
+          ×
+        </button>
+      ) : null}
+    </div>
+  )
 }
 
 export async function setIntegrationEnabled(
@@ -126,12 +165,12 @@ function IntegrationCard({
   const toggleTask = useTask()
   const busy = applyTask.running || rollbackTask.running || toggleTask.running || bulkBusy
   const taskError = applyTask.error ?? rollbackTask.error ?? toggleTask.error
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<RefusalNote | null>(null)
   const [pendingTakeover, setPendingTakeover] = useState<IntegrationApplyResult & { readonly ok: false } | null>(null)
   const [journalDialog, setJournalDialog] = useState<JournalAction | null>(null)
   const [receipt, setReceipt] = useState<{ readonly kind: JournalAction; readonly result: IntegrationApplyResult } | null>(null)
   const state = rowState(status)
-  const blocked = state === 'blocked' || state === 'damaged'
+  const blocked = state === 'blocked'
   const needsRepair = blocked || state === 'conflict'
   const configPath = status.targetPath ?? ''
   const fileName = baseName(configPath)
@@ -176,7 +215,7 @@ function IntegrationCard({
       }
       setPendingTakeover(null)
       setJournalDialog(null)
-      setActionError(result.reason === '' ? 'reason not reported' : result.reason)
+      setActionError({ title: result.code === 'no_models' ? 'No models to add yet' : `Couldn’t update ${id}`, refusals: [result] })
       return
     }
     setPendingTakeover(null)
@@ -201,7 +240,7 @@ function IntegrationCard({
         return
       }
       setJournalDialog(null)
-      setActionError(result.reason === '' ? 'reason not reported' : result.reason)
+      setActionError({ title: `Couldn’t roll back ${id}`, refusals: [result] })
       return
     }
     setJournalDialog(null)
@@ -214,7 +253,7 @@ function IntegrationCard({
         <div className="lrow__main">
           <div className="lrow__title">
             <span>{status.id}</span>
-            <StatusChip tone={stateTone[state]}>{state === 'conflict' ? 'Needs repair' : state === 'blocked' ? 'Blocked' : state}</StatusChip>
+            <StatusChip tone={stateTone[state]}>{stateLabel[state]}</StatusChip>
           </div>
           <div className="lrow__sub-line">
             {status.targetPath !== null && status.targetPath !== '' ? (
@@ -222,12 +261,12 @@ function IntegrationCard({
             ) : (
               <span className="int-path int-path--empty">no config path</span>
             )}
-            <span className="int-src">{needsRepair ? status.enabled ? 'auto-apply paused until repaired' : 'auto-apply off; repair needed' : status.endpoint ?? 'no endpoint reported'}</span>
+            <span className="int-src">{needsRepair ? status.enabled ? 'auto-apply paused until repaired' : 'auto-apply off; repair needed' : status.endpoint ?? 'not connected'}</span>
           </div>
           {agent !== undefined ? (
             <InstallCell status={agent} onChanged={onChanged} />
           ) : (
-            <span className="int-path int-path--empty">binary status unavailable</span>
+            <span className="int-path int-path--empty">app not checked on this machine</span>
           )}
         </div>
         <div className="lrow__side">
@@ -263,10 +302,9 @@ function IntegrationCard({
           onClick={() => review('apply')}
         >
           <div className="lrow-note__body">
-            <p className="lrow-note__title">{blocked ? 'Config blocked' : 'Needs repair'}</p>
-            <p>{status.detail || 'Problem details were not reported.'}</p>
+            <p className="lrow-note__title">{blocked ? 'Can’t edit this config' : 'Needs repair'}</p>
+            <p>{refusalText({ reason: status.detail })}</p>
             <p>{status.enabled ? 'Auto-apply is paused until this is repaired.' : 'Auto-apply is off. This still needs repair before applying.'}</p>
-            {blocked ? <p>Repair the config or file access first. Confirmation cannot bypass this problem.</p> : null}
           </div>
           {!blocked ? (
             <Button tone="primary" size="sm" disabled={busy} onClick={() => review('apply')}>
@@ -281,24 +319,17 @@ function IntegrationCard({
         </div>
       ) : null}
       {taskError === null && actionError !== null ? (
-        <div className="lrow-note" role="alert">
-          <span className="lrow-note__msg">{actionError}</span>
-          <button
-            type="button"
-            className="lrow-note__close"
-            aria-label="Dismiss"
-            onClick={() => setActionError(null)}
-          >
-            ×
-          </button>
-        </div>
+        <RefusalBanner note={actionError} onDismiss={() => setActionError(null)} />
+      ) : null}
+      {taskError === null && actionError === null && pendingTakeover === null && journalDialog === null && !needsRepair && status.lastRefusal !== undefined ? (
+        <RefusalBanner note={{ title: 'Auto-apply didn’t run', refusals: [status.lastRefusal] }} />
       ) : null}
       {!blocked && taskError === null && pendingTakeover !== null ? (
         <div className="lrow-confirm">
           <Confirm
-            title={`Take over ${pendingTakeover.id} config?`}
-            detail={`${pendingTakeover.reason} Confirmed apply displaces your own values, journals them, and rollback restores them verbatim.`}
-            confirmLabel="Take over"
+            title={`Replace your settings in ${fileName || pendingTakeover.id}?`}
+            detail={`${pendingTakeover.reason} Prism will save your values and put them back when you roll back.`}
+            confirmLabel="Replace"
             busy={busy}
             onCancel={() => setPendingTakeover(null)}
             onConfirm={() => void apply(pendingTakeover.id, true)}
@@ -354,14 +385,13 @@ function IntegrationsBoard({ list, byAgent, generation, synced, onChanged }: Int
   const rollbackAllTask = useTask()
   const bulkBusy = applyAllTask.running || rollbackAllTask.running
   const bulkTaskError = applyAllTask.error ?? rollbackAllTask.error
-  const [bulkError, setBulkError] = useState<string | null>(null)
+  const [bulkError, setBulkError] = useState<RefusalNote | null>(null)
   const [bulkBackups, setBulkBackups] = useState<readonly { readonly label: string; readonly value: string }[]>([])
   const applies = applyTargets(list)
   const rollbacks = rollbackTargets(list)
   const installed = list.filter((s) => s.installed).length
   const managed = list.filter((s) => rowState(s) === 'managed').length
   const drift = list.filter((s) => rowState(s) === 'drift').length
-  const damaged = list.filter((s) => rowState(s) === 'damaged').length
   const blocked = list.filter((s) => rowState(s) === 'blocked').length
   const conflicts = list.filter((s) => rowState(s) === 'conflict').length
 
@@ -370,7 +400,7 @@ function IntegrationsBoard({ list, byAgent, generation, synced, onChanged }: Int
     targets: readonly IntegrationStatus[],
     mode: 'apply' | 'rollback',
   ): Promise<void> {
-    const failures: string[] = []
+    const failures: IntegrationRefusal[] = []
     setBulkBackups([])
     const refused = await task.run(async () => {
       for (const target of targets) {
@@ -382,25 +412,25 @@ function IntegrationsBoard({ list, byAgent, generation, synced, onChanged }: Int
           setBulkBackups((previous) => [...previous, ...paths.map((path, index) => ({ label: `${target.id} backup ${index + 1}`, value: path }))])
         }
         if (!result.ok) {
-          failures.push(`${target.id}: ${result.reason === '' ? 'reason not reported' : result.reason}`)
+          const next = result.retryable === true && result.conflict === undefined ? ' Use Apply on its row to choose whether Prism replaces it.' : ''
+          failures.push({ reason: `${target.id}: ${refusalText(result)}${next}`, code: result.code })
         }
         onChanged()
       }
       return failures.length
     })
     if (refused === undefined) return
-    setBulkError(refused === 0 ? null : `${mode} all: ${refused} of ${targets.length} refused (${failures.join('; ')})`)
+    setBulkError(refused === 0 ? null : { title: `Couldn’t ${mode === 'apply' ? 'update' : 'roll back'} ${refused} of ${targets.length}`, refusals: failures })
   }
 
   return (
     <>
       <Toolbar label="Integration actions">
         <div className="int-stats" role="status">
-          <span className="chip"><span className="int-stat__n">{installed}</span>installed</span>
+          <span className="chip"><span className="int-stat__n">{installed}</span>{installed === 1 ? 'config found' : 'configs found'}</span>
           <span className="chip"><span className="int-stat__n">{managed}</span>managed</span>
-          <span className="chip"><span className="int-stat__n">{drift}</span>drift</span>
-          <span className="chip"><span className="int-stat__n">{damaged}</span>damaged</span>
-          <span className="chip"><span className="int-stat__n">{blocked}</span>blocked</span>
+          <span className="chip"><span className="int-stat__n">{drift}</span>needs update</span>
+          <span className="chip"><span className="int-stat__n">{blocked}</span>can’t edit</span>
           <span className="chip"><span className="int-stat__n">{conflicts}</span>needs repair</span>
         </div>
         <ToolbarSpacer />
@@ -426,17 +456,7 @@ function IntegrationsBoard({ list, byAgent, generation, synced, onChanged }: Int
           <span className="lrow-note__msg">{describeError(bulkTaskError)}</span>
         </div>
       ) : bulkError !== null ? (
-        <div className="lrow-note" role="alert">
-          <span className="lrow-note__msg">{bulkError}</span>
-          <button
-            type="button"
-            className="lrow-note__close"
-            aria-label="Dismiss"
-            onClick={() => setBulkError(null)}
-          >
-            ×
-          </button>
-        </div>
+        <RefusalBanner note={bulkError} onDismiss={() => setBulkError(null)} />
       ) : null}
       {bulkBackups.length > 0 ? (
         <div className="lrow-note" role="status">
