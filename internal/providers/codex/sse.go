@@ -592,8 +592,15 @@ func wireObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	return fields, nil
 }
 
+func absent(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) == 0 || bytes.Equal(raw, []byte("null"))
+}
+
+// decodeUsage applies one usage snapshot over the previous one. A null count
+// means the same as a missing key.
 func decodeUsage(raw json.RawMessage, previous canon.Usage) (canon.Usage, error) {
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	if absent(raw) {
 		return previous, nil
 	}
 	fields, err := wireObject(raw)
@@ -605,7 +612,7 @@ func decodeUsage(raw json.RawMessage, previous canon.Usage) (canon.Usage, error)
 		name   string
 		target *int64
 	}{{"input_tokens", &next.InputTokens}, {"output_tokens", &next.OutputTokens}, {"total_tokens", &next.TotalTokens}} {
-		if value, ok := fields[field.name]; ok {
+		if value := fields[field.name]; !absent(value) {
 			count, err := usagewire.Exact(string(bytes.TrimSpace(value)))
 			if err != nil {
 				return previous, fmt.Errorf("usage.%s: %w", field.name, err)
@@ -617,12 +624,12 @@ func decodeUsage(raw json.RawMessage, previous canon.Usage) (canon.Usage, error)
 		name, count string
 		target      *int64
 	}{{"input_tokens_details", "cached_tokens", &next.CachedInputTokens}, {"output_tokens_details", "reasoning_tokens", &next.ReasoningTokens}} {
-		if value, ok := fields[detail.name]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		if value := fields[detail.name]; !absent(value) {
 			f, err := wireObject(value)
 			if err != nil {
 				return previous, err
 			}
-			if value, ok := f[detail.count]; ok {
+			if value := f[detail.count]; !absent(value) {
 				count, err := usagewire.Exact(string(bytes.TrimSpace(value)))
 				if err != nil {
 					return previous, fmt.Errorf("usage.%s.%s: %w", detail.name, detail.count, err)

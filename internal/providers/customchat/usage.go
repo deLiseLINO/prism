@@ -25,6 +25,8 @@ func decodeChatUsage(raw json.RawMessage) (canon.Usage, error) {
 	return mergeChatUsage(value, canon.Usage{})
 }
 
+// mergeChatUsage applies one usage snapshot over the previous one. Gateways
+// write null for a count they do not know; it means the same as a missing key.
 func mergeChatUsage(value any, previous canon.Usage) (canon.Usage, error) {
 	if value == nil {
 		return previous, nil
@@ -38,7 +40,7 @@ func mergeChatUsage(value any, previous canon.Usage) (canon.Usage, error) {
 		name   string
 		target *int64
 	}{{"prompt_tokens", &next.InputTokens}, {"completion_tokens", &next.OutputTokens}, {"total_tokens", &next.TotalTokens}} {
-		if value, supplied := fields[field.name]; supplied {
+		if value := fields[field.name]; value != nil {
 			count, err := usagewire.Number(value)
 			if err != nil {
 				return previous, fmt.Errorf("usage.%s: %w", field.name, err)
@@ -50,12 +52,12 @@ func mergeChatUsage(value any, previous canon.Usage) (canon.Usage, error) {
 		name, token string
 		target      *int64
 	}{{"prompt_tokens_details", "cached_tokens", &next.CachedInputTokens}, {"completion_tokens_details", "reasoning_tokens", &next.ReasoningTokens}} {
-		if value, supplied := fields[detail.name]; supplied && value != nil {
+		if value := fields[detail.name]; value != nil {
 			values, ok := value.(map[string]any)
 			if !ok {
 				return previous, errors.New("usage detail must be an object")
 			}
-			if value, supplied := values[detail.token]; supplied {
+			if value := values[detail.token]; value != nil {
 				count, err := usagewire.Number(value)
 				if err != nil {
 					return previous, fmt.Errorf("usage.%s.%s: %w", detail.name, detail.token, err)
@@ -68,7 +70,7 @@ func mergeChatUsage(value any, previous canon.Usage) (canon.Usage, error) {
 		return previous, errors.New("usage token sum exceeds int64")
 	}
 	total := next.InputTokens + next.OutputTokens
-	if _, supplied := fields["total_tokens"]; supplied && next.ReasoningTokens > 0 && next.TotalTokens > total && next.TotalTokens-total == next.ReasoningTokens {
+	if fields["total_tokens"] != nil && next.ReasoningTokens > 0 && next.TotalTokens > total && next.TotalTokens-total == next.ReasoningTokens {
 		// Some upstreams count reasoning in total_tokens but not in completion_tokens.
 		next.OutputTokens += next.ReasoningTokens
 		total = next.TotalTokens

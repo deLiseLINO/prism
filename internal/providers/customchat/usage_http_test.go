@@ -12,7 +12,7 @@ import (
 func TestChatUsageRejectsInvalidSnapshotsAtHTTPBoundary(t *testing.T) {
 	for _, usage := range []string{
 		`{"prompt_tokens":9223372036854775807,"completion_tokens":1}`,
-		`{"prompt_tokens":null,"completion_tokens":1}`,
+		`{"prompt_tokens":1.5,"completion_tokens":1}`,
 		`{"prompt_tokens":"bad","completion_tokens":1}`,
 	} {
 		for _, streaming := range []bool{false, true} {
