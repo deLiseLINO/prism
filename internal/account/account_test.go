@@ -636,3 +636,34 @@ func TestStaleGrantInvalidationCannotBlockCurrentAccount(t *testing.T) {
 		})
 	}
 }
+
+func TestRefusedStaticKeyStaysUsable(t *testing.T) {
+	p := New()
+	ctx := context.Background()
+	key := acct("key", 1, Active, 200, 0)
+	key.StaticKey = true
+	p.Register(key)
+	refused, err := p.Acquire(ctx, req("s1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	served, err := p.Acquire(ctx, req("s1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Record(ctx, refused, AuthRejected{Failure: canon.Failure{Reason: canon.FailUnauthorized, Message: "invalid key"}}); err != nil {
+		t.Fatal(err)
+	}
+	if a := p.Snapshot().Accounts[0]; a.State != Active || !a.RefusedUntil.After(time.Now()) {
+		t.Fatalf("after a refusal: %+v", a)
+	}
+	if _, err := p.Acquire(ctx, req("s1")); err != nil {
+		t.Fatalf("the next request was blocked: %v", err)
+	}
+	if err := p.Record(ctx, served, TurnSucceeded{}); err != nil {
+		t.Fatal(err)
+	}
+	if a := p.Snapshot().Accounts[0]; !a.RefusedUntil.IsZero() {
+		t.Fatalf("a parallel success must clear the refusal: %+v", a)
+	}
+}

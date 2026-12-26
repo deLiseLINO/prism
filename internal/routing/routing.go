@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/deLiseLINO/prism/internal/account"
@@ -141,6 +142,9 @@ func (r *router) turn(ctx context.Context, req canon.Request, f execution.Facts,
 	plan, ok := r.planner.Plan(req.Model)
 	if !ok || len(plan.Targets) == 0 {
 		return turnFailed(canon.Failure{Reason: canon.FailNotFound, Message: NoTargetMessage(req.Model, ok)}, 0, nil)
+	}
+	if len(plan.Targets) > 1 {
+		plan.Targets = refusedLast(plan.Targets, r.pool.Snapshot(), time.Now())
 	}
 	policy := plan.Policy.withDefaults(len(plan.Targets))
 	attempts := 0
@@ -327,6 +331,29 @@ func (r *router) turn(ctx context.Context, req canon.Request, f execution.Facts,
 		targetSwitches++
 	}
 	return resolve(fail(canon.Failure{Reason: canon.FailAccountUnavailable, Message: "routing: no available target"}))
+}
+
+// refusedLast moves targets whose key the upstream refused a moment ago behind
+// the others.
+func refusedLast(targets []provider.Target, accounts account.Snapshot, now time.Time) []provider.Target {
+	refused := func(t provider.Target) bool {
+		return slices.ContainsFunc(accounts.Accounts, func(a account.Account) bool {
+			return a.Provider == t.Provider && now.Before(a.RefusedUntil)
+		})
+	}
+	if !slices.ContainsFunc(targets, refused) {
+		return targets
+	}
+	ordered := make([]provider.Target, 0, len(targets))
+	var last []provider.Target
+	for _, t := range targets {
+		if refused(t) {
+			last = append(last, t)
+		} else {
+			ordered = append(ordered, t)
+		}
+	}
+	return append(ordered, last...)
 }
 
 func runErrorOf(err error) (provider.RunError, bool) {

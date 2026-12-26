@@ -43,7 +43,7 @@ The CLI script exercises account mutations only when the sandbox contains a stor
 
 ## Gotchas
 
-- Rate limits, quota failures, and server or transport errors keep the selected account available for the next request. The upstream error is returned to the caller. A rejected credential still requires reauthorization.
+- Rate limits, quota failures, and server or transport errors keep the selected account available for the next request. The upstream error is returned to the caller. A rejected login still requires reauthorization; a refused API key blocks nothing.
 - The UI never renders `used / limit`, `no quota` or `quota unavailable`. Assert `NN%` left per window and `Quota unavailable` (capital Q) only.
 - `GET /api/v1/accounts/{id}/quota` backs the card bars and the prismctl `accounts quota` command.
 - Selection writes are full provider replaces. The CLI and UI retain `accountsPath` while changing `pinnedAccount`. A partial write can silently drop provider settings.

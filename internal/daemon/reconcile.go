@@ -101,11 +101,15 @@ func (e *daemonEnv) ensureProvider(ctx context.Context, id string, p config.Prov
 			return err
 		}
 		if len(accounts) == 0 {
-			e.pool.Register(account.Account{ID: defaultID, Provider: providerID, State: account.Active, CredGen: gen, Version: 1})
+			e.pool.Register(account.Account{ID: defaultID, Provider: providerID, StaticKey: true, State: account.Active, CredGen: gen, Version: 1})
 		} else {
 			for _, a := range accounts {
 				if a.ID == defaultID {
+					a.StaticKey = true
 					a.CredGen = gen
+					if a.State == account.NeedsReauth {
+						a.State = account.Active
+					}
 				}
 				e.pool.Register(a)
 			}

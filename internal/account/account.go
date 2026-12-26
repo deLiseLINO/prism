@@ -51,6 +51,13 @@ type Account struct {
 	Priority int
 	State    State
 	Email    string
+	// StaticKey marks an account that uses a stored key or none. Nobody can
+	// sign it in again, and a gateway may answer 401 for a fault of its own, so
+	// a refusal never blocks it.
+	StaticKey bool
+	// RefusedUntil is when the last refusal of a static key stops counting.
+	// Until then a turn with several targets tries the provider last.
+	RefusedUntil time.Time
 	// Origin is OriginMain for a replica of an account the main machine owns
 	// and empty for an account signed in on this machine.
 	Origin           string
@@ -68,6 +75,8 @@ type Account struct {
 // OriginMain marks a replica: the main machine signed the account in, owns
 // its refresh grant and pushes its credential to this machine.
 const OriginMain = "main"
+
+const refusalMemory = time.Minute
 
 type Lease struct {
 	Provider ProviderID
@@ -376,6 +385,7 @@ func (p *pool) publishCredential(id AccountID, gen CredentialGeneration, changed
 		next.rejectedGen = 0
 		next.rejectedFailure = nil
 		next.reauthTransition = reauthTransition{}
+		next.RefusedUntil = time.Time{}
 	}
 	if changed && next.State == NeedsReauth {
 		next.State = Active
@@ -498,6 +508,10 @@ func (p *pool) apply(a *Account, o Outcome) {
 		if a.State == Paused {
 			return
 		}
+		if a.StaticKey {
+			a.RefusedUntil = time.Now().Add(refusalMemory)
+			return
+		}
 		a.State = NeedsReauth
 		a.rejectedGen = a.CredGen
 		a.rejectedFailure = nil
@@ -508,6 +522,7 @@ func (p *pool) apply(a *Account, o Outcome) {
 		a.SoftAvoidUntil = time.Time{}
 		a.Version++
 	case TurnSucceeded:
+		a.RefusedUntil = time.Time{}
 		if a.State == CoolingDown || a.State == SoftAvoid {
 			a.State = Active
 			a.CooldownUntil = time.Time{}
