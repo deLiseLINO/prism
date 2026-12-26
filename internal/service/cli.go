@@ -23,12 +23,12 @@ const usage = `Usage: prism service <start|stop|restart|status> [flags]
   status   print the daemon url if it is running this version; exit 1 otherwise
 
 Flags for start and restart are forwarded to the daemon:
-  --listen, --config, --credential-store, --webui, --management-token
+  --listen, --config, --credential-store, --management-token
 
 start and restart exit 3 when another program holds the listen address.
 `
 
-var forwardedFlags = []string{"listen", "config", "credential-store", "webui", "management-token"}
+var forwardedFlags = []string{"listen", "config", "credential-store", "management-token"}
 
 func ParseDaemonFlags(args []string, stderr io.Writer) (Daemon, error) {
 	fs := flag.NewFlagSet("prism service", flag.ContinueOnError)

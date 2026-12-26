@@ -33,6 +33,9 @@ prism upgrade         # update prism (brew and go installs)
 
 The daemon listens on `127.0.0.1:10200`. The UI, the CLI and the desktop app share it.
 
+`http://127.0.0.1:10200/ui/` opens the app in a browser. The page is part of the
+binary in every release; a `go install` build does not have it.
+
 For downstream usage accounting, a reverse proxy on the same host can set
 `X-Prism-Client` to a non-secret client ID after authentication. Bind Prism to
 loopback, treat local callers as trusted, and overwrite or strip the header on

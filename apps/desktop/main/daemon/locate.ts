@@ -75,13 +75,3 @@ function bundledDaemonPath(platform: NodeJS.Platform = process.platform, arch: s
     ? path.join(process.resourcesPath, 'prism', bundledDaemonBinary(platform, arch))
     : path.join(app.getAppPath(), 'resources', 'prism', bundledDaemonBinary(platform, arch))
 }
-
-export function locateWebui(configured: string | null): string | null {
-  if (configured !== null && configured !== '') {
-    return existsSync(configured) ? configured : null
-  }
-  const bundled = app.isPackaged
-    ? path.join(process.resourcesPath, 'webui')
-    : path.join(app.getAppPath(), 'resources', 'webui')
-  return existsSync(bundled) ? bundled : null
-}

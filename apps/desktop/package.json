@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p renderer/tsconfig.json",
     "build": "node build.mjs",
+    "build:webui": "node build-webui.mjs",
     "dev": "node build.mjs --dev && electron .",
     "test": "vitest run",
     "verify": "bash ../../verify/scripts/quality-gate.sh local",

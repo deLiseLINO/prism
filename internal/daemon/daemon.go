@@ -58,7 +58,6 @@ type options struct {
 	configPath     string
 	credentialPath string
 	mgmtToken      string
-	webuiDir       string
 	register       bool
 	showVersion    bool
 }
@@ -739,7 +738,6 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.configPath, "config", opts.configPath, "configuration file path")
 	fs.StringVar(&opts.credentialPath, "credential-store", opts.credentialPath, "credential store directory")
 	fs.StringVar(&opts.listen, "listen", opts.listen, "HTTP listen address")
-	fs.StringVar(&opts.webuiDir, "webui", "", "serve the web UI bundle from this directory under /ui")
 	fs.StringVar(&opts.mgmtToken, "management-token", opts.mgmtToken, "bearer token required for remote management API access (loopback is exempt)")
 	fs.BoolVar(&opts.register, "register", false, "publish this daemon in the service registry and exit when it is replaced")
 	fs.BoolVar(&opts.showVersion, "version", false, "print version and exit")
@@ -950,12 +948,7 @@ func run(opts options) error {
 		signingIn = authService.Pending
 	}
 	mgmt.SetRenamer(newProviderRenamer(env, signingIn))
-	var webUI http.Handler
-	if opts.webuiDir != "" {
-		webUI = webui.New(opts.webuiDir)
-		log.Printf("prism: webui serving %s at /ui", opts.webuiDir)
-	}
-	h := server.New(server.Options{Planner: planner, Registry: registry, Pool: pool, Config: cfg, Management: mgmt.Handler(), ManagementToken: opts.mgmtToken, WebUI: webUI, Usage: usageStore, RequestLog: rlog}).Handler()
+	h := server.New(server.Options{Planner: planner, Registry: registry, Pool: pool, Config: cfg, Management: mgmt.Handler(), ManagementToken: opts.mgmtToken, WebUI: webui.Embedded(), Usage: usageStore, RequestLog: rlog}).Handler()
 	httpServer := &http.Server{Addr: opts.listen, Handler: h}
 	changes := cfg.Subscribe()
 	// Listing models waits on upstreams, so it starts once the port is open

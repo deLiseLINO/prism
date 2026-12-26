@@ -270,10 +270,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.preflight.outputs.ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
+      - run: npm ci
+      - run: npm run build:webui --workspace @prism/desktop
       - name: Cross-compile and archive prism
         env:
           VERSION: ${{ needs.preflight.outputs.full_version }}
@@ -299,6 +305,16 @@ jobs:
             done
           done
           ls -l "$out"
+      - name: Check that the archived prism serves the web page
+        env:
+          VERSION: ${{ needs.preflight.outputs.full_version }}
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          tar -xzf "dist-cli/prism_${VERSION}_linux_amd64.tar.gz" -C "$dir"
+          HOME="$dir" "$dir/prism" daemon --listen 127.0.0.1:18080 &
+          curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:18080/ui/ | grep 'index.js'
+          kill %1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cli-artifacts

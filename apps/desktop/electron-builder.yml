@@ -10,8 +10,6 @@ files:
 extraResources:
   - from: resources/prism
     to: prism
-  - from: resources/webui
-    to: webui
   - from: resources/icon.png
     to: icon.png
   - from: resources/trayTemplate.png

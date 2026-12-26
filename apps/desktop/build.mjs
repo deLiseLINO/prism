@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { cp, copyFile, mkdir, readFile, rm } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
@@ -39,9 +39,10 @@ const { daemonTargets, selectDaemonTargets } = await import('./daemon-targets.mj
 const selectedDaemons = selectDaemonTargets(daemonTargets, process.env.PRISM_DAEMON_TARGETS)
 // Stale binaries from a previous daemonTargets matrix must not ship.
 await rm(prismDir, { recursive: true, force: true })
-await rm(path.join(scriptDir, 'resources', 'webui'), { recursive: true, force: true })
 await rm(distDir, { recursive: true, force: true })
 await mkdir(prismDir, { recursive: true })
+// The binaries embed the web page, so it is written before they are compiled.
+await import('./build-webui.mjs')
 for (const { GOOS, GOARCH, name } of selectedDaemons) {
   const started = Date.now()
   execFileSync(goCommand, ['build', '-trimpath', '-ldflags', versionFlag, '-o', path.join(prismDir, name), '../../cmd/prism'], {
@@ -52,9 +53,7 @@ for (const { GOOS, GOARCH, name } of selectedDaemons) {
   console.log(`prism ${name} ${((Date.now() - started) / 1000).toFixed(1)}s`)
 }
 
-
 await mkdir(path.join(distDir, 'renderer'), { recursive: true })
-await mkdir(path.join(distDir, 'webui'), { recursive: true })
 await Promise.all([
   build({
     entryPoints: [path.join(scriptDir, 'main/index.ts')],
@@ -83,25 +82,11 @@ await Promise.all([
     jsx: 'automatic',
     outfile: path.join(distDir, 'renderer', 'index.js'),
   }),
-  build({
-    entryPoints: [path.join(scriptDir, 'renderer/src/index.tsx')],
-    bundle: true,
-    platform: 'browser',
-    format: 'esm',
-    target: 'es2022',
-    jsx: 'automatic',
-    outfile: path.join(distDir, 'webui', 'index.js'),
-  }),
   copyFile(path.join(scriptDir, 'renderer/index.html'), path.join(distDir, 'renderer/index.html')),
   copyFile(path.join(scriptDir, 'renderer/styles.css'), path.join(distDir, 'renderer/styles.css')),
   copyFile(path.join(scriptDir, 'renderer/theme-boot.js'), path.join(distDir, 'renderer/theme-boot.js')),
-  copyFile(path.join(scriptDir, 'renderer/web.html'), path.join(distDir, 'webui/index.html')),
-  copyFile(path.join(scriptDir, 'renderer/styles.css'), path.join(distDir, 'webui/styles.css')),
-  copyFile(path.join(scriptDir, 'renderer/theme-boot.js'), path.join(distDir, 'webui/theme-boot.js')),
 ])
 
 if (process.platform === 'darwin') {
   buildWindowMaterialAddon(path.join(distDir, 'native', 'window-material.node'))
 }
-
-await cp(path.join(distDir, 'webui'), path.join(scriptDir, 'resources', 'webui'), { recursive: true })

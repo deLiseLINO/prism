@@ -4,7 +4,8 @@ The desktop starts or reuses the registered background service and polls its hea
 
 ## Sub-features
 
-- Startup calls `prism service start` with the selected listen address, config, and web UI directory. A healthy registration of the same version is reused.
+- Startup calls `prism service start` with the selected listen address and config. A healthy registration of the same version is reused.
+- `GET /ui/` serves the browser version of the app from the binary itself, and `/` redirects there. `npm run build:webui --workspace @prism/desktop` writes the page into `internal/webui/bundle` before the binary is compiled; `npm run build` does this first. A binary compiled without that step answers 404 with a note on where to get one that has the page.
 - The registration is `$HOME/.prism/daemon.json`. It contains `id`, `pid`, `url`, and `version`. Health must report the same identity.
 - The desktop moves through `starting`, `ready`, `backoff`, and `failed`. Three missed health polls trigger recovery. Backoff is bounded, and a stable ready interval resets the retry count.
 - If another program answers the health request on the selected port, `service start` and `service restart` exit with code 3. The desktop reports `failed` with `blockedPort` set and retries `start` every three seconds without repeating the same status. A slow reply or a different Prism identity is not evidence of another program.

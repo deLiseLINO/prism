@@ -52,7 +52,6 @@ async function bootstrap(): Promise<void> {
   const supervisor = new DaemonSupervisor(endpoint, {
     port: config.port,
     daemonConfigPath: config.daemonConfigPath,
-    webuiDir: config.webuiDir,
     logPath: daemonLogPath,
     commandTimeoutMs: COMMAND_TIMEOUT_MS,
     healthPollMs: HEALTH_POLL_MS,
