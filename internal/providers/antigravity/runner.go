@@ -288,7 +288,7 @@ func (r *Runner) run(ctx context.Context, req provider.RunRequest, sink provider
 
 func (r *Runner) stream(resp *http.Response, req provider.RunRequest, sink provider.Sink) error {
 	defer resp.Body.Close()
-	return DecodeStream(provider.LiveBody(resp.Body, req.Progress), sink.Emit, freeform.NamesOf(req.Request.Tools))
+	return DecodeStream(provider.LiveBody(resp.Body, req.Progress), req.Request.Model, sink.Emit, freeform.NamesOf(req.Request.Tools))
 }
 
 func isTimeout(err error) bool {

@@ -16,6 +16,9 @@ type Envelope struct {
 	Txt string   `json:"txt,omitempty"`
 	Red []string `json:"red,omitempty"`
 	Sig string   `json:"sig,omitempty"`
+	// Org names the origin that issued Sig and the only one that can verify
+	// it. Empty means a bare signature of the Messages wire.
+	Org string `json:"org,omitempty"`
 }
 
 func Encode(txt string) string {
@@ -37,8 +40,10 @@ func EncodeRedacted(data []string) string {
 	return Prefix + base64.StdEncoding.EncodeToString(raw)
 }
 
-func EncodeSignature(signature, text string) string {
-	raw, _ := json.Marshal(Envelope{Sig: signature, Txt: text})
+// EncodeSignature carries a provider's own signature together with the thinking
+// text it signs and the origin that issued it.
+func EncodeSignature(origin, signature, text string) string {
+	raw, _ := json.Marshal(Envelope{Org: origin, Sig: signature, Txt: text})
 	return Prefix + base64.StdEncoding.EncodeToString(raw)
 }
 
@@ -55,4 +60,12 @@ func Decode(signature string) (Envelope, bool) {
 		return Envelope{}, false
 	}
 	return env, true
+}
+
+// OwnSignature returns the signature carried by an envelope of origin, or "".
+func OwnSignature(signature, origin string) string {
+	if env, ok := Decode(signature); ok && env.Org == origin {
+		return env.Sig
+	}
+	return ""
 }

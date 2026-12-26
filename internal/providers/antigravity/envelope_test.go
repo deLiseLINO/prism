@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/reasonenv"
 )
 
 func baseRequest() canon.Request {
@@ -135,11 +136,11 @@ func TestEnvelopeContentsMapping(t *testing.T) {
 				canon.ImageContent{MIMEType: "image/png", Data: imageData},
 			},
 		},
-		canon.ReasoningItem{ID: "r1", Content: "hmm", Signature: "AbCdEf123456+/7890_-sig"},
+		canon.ReasoningItem{ID: "r1", Content: "hmm", Signature: reasonenv.EncodeSignature(signatureOrigin(req.Model), "AbCdEf123456+/7890_-sig", "hmm")},
 		canon.FunctionCall{
 			ID: "fc1", CallID: "call_1", Name: "get_weather",
 			Arguments: []byte(`{"city":"Paris"}`),
-			State:     canon.OpaqueRef{Store: "antigravity", Key: "XyZ987654321+/abc=-sig"},
+			State:     canon.OpaqueRef{Store: signatureOrigin(req.Model), Key: "XyZ987654321+/abc=-sig"},
 		},
 		canon.FunctionOutput{
 			ID: "fo1", CallID: "call_1",
@@ -231,7 +232,7 @@ func TestEnvelopeClaudeQuirks(t *testing.T) {
 		canon.FunctionCall{
 			ID: "fc1", CallID: "call_1", Name: "get_weather",
 			Arguments: []byte(`{}`),
-			State:     canon.OpaqueRef{Store: "antigravity", Key: "fc_foreign_id_signature"},
+			State:     canon.OpaqueRef{Store: signatureOrigin(req.Model), Key: "fc_foreign_id_signature"},
 		},
 		canon.FunctionOutput{ID: "fo1", CallID: "call_1", Output: []canon.Content{canon.TextContent{Text: "ok"}}},
 		textMessage(canon.RoleAssistant, "prefill"),
@@ -570,8 +571,8 @@ func TestEnvelopeUnsetEffortOnNonFamilyModelUnchanged(t *testing.T) {
 }
 
 func TestEnvelopeReplayedThinkingStaysInItsOwnTurn(t *testing.T) {
-	const sig = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdEf=="
 	for _, model := range []canon.ModelID{"gemini-3-pro", "claude-sonnet-4-5"} {
+		sig := reasonenv.EncodeSignature(signatureOrigin(model), "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdEf==", "")
 		req := baseRequest()
 		req.Model = model
 		req.Instructions = nil

@@ -13,6 +13,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
+	"github.com/deLiseLINO/prism/internal/reasonenv"
 )
 
 const maxSSEFrameBytes = 100 * 1024 * 1024
@@ -23,9 +24,10 @@ type DecodeOptions struct {
 	Wire string
 	// Enveloped frames carry the response under "response".
 	Enveloped bool
-	// SignatureStore names the OpaqueRef store of the thought signature a
-	// function call carries.
-	SignatureStore string
+	// Origin names the provider and model that issue the stream's thought
+	// signatures. It marks every signature, as the OpaqueRef store of a
+	// call's and in the envelope of a thought's.
+	Origin string
 	// NewCallID names a call the upstream sent without an id; seq is the
 	// item's sequence number in the response. Nil uses "call-<seq>".
 	NewCallID func(seq int) canon.CallID
@@ -321,7 +323,7 @@ func (d *streamDecoder) textDelta(thought bool, text string) error {
 func (d *streamDecoder) closeReasoning() error {
 	item := canon.ReasoningItem{ID: d.reasoningID, Content: d.reasoningText.String()}
 	if LikelyRealSignature(d.reasoningSig) {
-		item.Signature = d.reasoningSig
+		item.Signature = reasonenv.EncodeSignature(d.opts.Origin, d.reasoningSig, item.Content)
 	}
 	d.reasoningOpen = false
 	return d.emit(canon.ItemFinished{Item: item})
@@ -357,7 +359,7 @@ func (d *streamDecoder) functionCall(fc *frameFunctionCall, sig string) error {
 			return err
 		}
 	} else if d.call.state.IsEmpty() && LikelyRealSignature(sig) {
-		d.call.state = canon.OpaqueRef{Store: d.opts.SignatureStore, Key: sig}
+		d.call.state = canon.OpaqueRef{Store: d.opts.Origin, Key: sig}
 	}
 	for _, arg := range fc.PartialArgs {
 		text, err := d.call.args.Push(arg)
@@ -404,7 +406,7 @@ func (d *streamDecoder) beginCall(name, id, sig string) (canon.ItemID, canon.Cal
 	d.pendingSig = ""
 	state := canon.OpaqueRef{}
 	if LikelyRealSignature(sig) {
-		state = canon.OpaqueRef{Store: d.opts.SignatureStore, Key: sig}
+		state = canon.OpaqueRef{Store: d.opts.Origin, Key: sig}
 	}
 	d.toolCallsStarted++
 	return itemID, callID, state, nil

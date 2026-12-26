@@ -676,7 +676,7 @@ func TestReasoningReplayRules(t *testing.T) {
 			if tc.state != "" {
 				runner.state.put("r1", []byte(tc.state))
 			}
-			messages, _, err := runner.messagesFromItems([]canon.Item{tc.item})
+			messages, _, err := runner.messagesFromItems([]canon.Item{tc.item}, "")
 			if err != nil {
 				t.Fatalf("messagesFromItems: %v", err)
 			}

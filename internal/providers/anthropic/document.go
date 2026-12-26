@@ -13,7 +13,7 @@ import (
 // streamDocument serves gateways that ignore stream:true and answer with one
 // message document. It replays the document as the frames a stream would carry
 // so block, usage and stop handling stay in one place.
-func (r *Runner) streamDocument(body io.Reader, sink provider.Sink, custom freeform.Names) error {
+func (r *Runner) streamDocument(body io.Reader, sink provider.Sink, custom freeform.Names, origin string) error {
 	raw, err := io.ReadAll(io.LimitReader(body, 100<<20))
 	if err != nil {
 		return &provider.RunError{Kind: provider.TerminalOmitted, Class: provider.ClassTransport, Cause: err}
@@ -22,7 +22,7 @@ func (r *Runner) streamDocument(body io.Reader, sink provider.Sink, custom freef
 	if err != nil {
 		return &provider.RunError{Kind: provider.TerminalOmitted, Class: provider.ClassServer, Cause: fmt.Errorf("anthropic: malformed message document: %w", err)}
 	}
-	state := &streamState{custom: custom, sink: sink, store: r.state, log: r.log, blocks: make(map[string]*openBlock)}
+	state := &streamState{custom: custom, origin: origin, sink: sink, store: r.state, log: r.log, blocks: make(map[string]*openBlock)}
 	if errObj, ok := doc["error"].(map[string]any); ok {
 		return state.upstreamErrorEvent(map[string]any{"error": errObj})
 	}

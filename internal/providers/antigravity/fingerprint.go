@@ -22,8 +22,6 @@ const (
 	requestIDPrefix = "agent-"
 
 	continueNudge = "(continue)"
-
-	signatureStore = "antigravity"
 )
 
 func RequestUserAgent() string {

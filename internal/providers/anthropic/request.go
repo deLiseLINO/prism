@@ -215,7 +215,7 @@ func (r *Runner) render(request canon.Request, target *provider.Target, streamin
 
 func (r *Runner) buildWireRequest(request canon.Request, target *provider.Target, streaming bool) (*wireRequest, error) {
 	outputLimit := target.MaxOutputTokens
-	messages, folded, err := r.messagesFromItems(callid.ForModel(request.Model, request.Input))
+	messages, folded, err := r.messagesFromItems(callid.ForModel(request.Model, request.Input), signatureOrigin(target, request.Model))
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +441,7 @@ func contentBlocks(contents []canon.Content) ([]wireBlock, error) {
 	return blocks, nil
 }
 
-func (r *Runner) messagesFromItems(items []canon.Item) ([]wireMessage, []canon.Content, error) {
+func (r *Runner) messagesFromItems(items []canon.Item, origin string) ([]wireMessage, []canon.Content, error) {
 	var messages []wireMessage
 	var system []canon.Content
 	appendBlock := func(role string, block wireBlock) {
@@ -474,7 +474,7 @@ func (r *Runner) messagesFromItems(items []canon.Item) ([]wireMessage, []canon.C
 			}
 		case canon.ReasoningItem:
 			signature, fromState := r.replaySignature(v)
-			for _, block := range thinkingBlocks(signature, fromState, v.Content) {
+			for _, block := range thinkingBlocks(signature, fromState, v.Content, origin) {
 				appendBlock("assistant", block)
 			}
 		case canon.FunctionCall:
@@ -546,8 +546,21 @@ func looksLikeAnthropicSignature(signature string) bool {
 	return signatureCharset.MatchString(signature)
 }
 
-func thinkingBlocks(signature string, fromState bool, content string) []wireBlock {
+// signatureOrigin names who issues and verifies the thinking signatures of a
+// target. Claude's stay bare: clients also hold ones this proxy never saw, and
+// every host of Claude takes them. Other models on this wire sign their own way.
+func signatureOrigin(target *provider.Target, model canon.ModelID) string {
+	if strings.Contains(strings.ToLower(string(model)), "claude") {
+		return ""
+	}
+	return "messages/" + string(target.Provider) + "/" + string(model)
+}
+
+func thinkingBlocks(signature string, fromState bool, content, origin string) []wireBlock {
 	if env, isEnv := reasonenv.Decode(signature); isEnv {
+		if env.Sig != "" && env.Org == origin {
+			return []wireBlock{{Type: "thinking", Thinking: &content, Signature: env.Sig}}
+		}
 		var blocks []wireBlock
 		for _, data := range env.Red {
 			if data != "" {

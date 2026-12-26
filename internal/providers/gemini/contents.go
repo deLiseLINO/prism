@@ -9,6 +9,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/providers/freeform"
+	"github.com/deLiseLINO/prism/internal/reasonenv"
 )
 
 const (
@@ -23,12 +24,13 @@ const (
 type ContentsOptions struct {
 	// Wire prefixes error messages.
 	Wire string
-	// SignatureStore names the OpaqueRef store a function call's thought
-	// signature comes back in.
-	SignatureStore string
-	// Signature returns the remembered thought signature of a call the
-	// client sent back without one, or "".
-	Signature func(canon.CallID) string
+	// Origin names the provider and model the request goes to. Only thought
+	// signatures issued under it are replayed: any other origin's signature
+	// fails the upstream's check and with it the whole request.
+	Origin string
+	// Signature returns the thought signature Origin gave a call the client
+	// sent back without one, or "".
+	Signature func(origin string, id canon.CallID) string
 	// SignEveryCall puts the turn's signature, or the sentinel, on every
 	// call of a model turn. Without it only the first call carries one, the
 	// way Google returns them, and the others keep their own.
@@ -184,11 +186,12 @@ func (b *contentsBuilder) messageContent(msg canon.Message) (*Content, error) {
 func (b *contentsBuilder) reasoning(item canon.ReasoningItem) {
 	// A thought the upstream cannot verify is stripped from the wire anyway;
 	// replaying it would only leave an empty model turn behind.
-	if item.Content == "" || !LikelyRealSignature(item.Signature) {
+	signature := reasonenv.OwnSignature(item.Signature, b.opts.Origin)
+	if item.Content == "" || !LikelyRealSignature(signature) {
 		return
 	}
-	parts := []Part{{Text: item.Content, Thought: true, ThoughtSignature: item.Signature}}
-	b.pendingSig = item.Signature
+	parts := []Part{{Text: item.Content, Thought: true, ThoughtSignature: signature}}
+	b.pendingSig = signature
 	// Thinking joins the model turn that is still open at the tail. Behind a
 	// user or tool-result turn it starts its own model turn, so an earlier
 	// turn never gains thoughts that belong to a later one.
@@ -200,11 +203,11 @@ func (b *contentsBuilder) reasoning(item canon.ReasoningItem) {
 }
 
 func (b *contentsBuilder) callSignature(call canon.FunctionCall) string {
-	if call.State.Store == b.opts.SignatureStore && LikelyRealSignature(call.State.Key) {
+	if call.State.Store == b.opts.Origin && LikelyRealSignature(call.State.Key) {
 		return call.State.Key
 	}
 	if b.opts.Signature != nil {
-		if sig := b.opts.Signature(call.CallID); LikelyRealSignature(sig) {
+		if sig := b.opts.Signature(b.opts.Origin, call.CallID); LikelyRealSignature(sig) {
 			return sig
 		}
 	}

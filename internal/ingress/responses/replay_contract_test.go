@@ -19,11 +19,16 @@ func TestCustomOutputArrayPreservesTextAndImages(t *testing.T) {
 }
 
 func TestReasoningCarrierRestoresNativeSignature(t *testing.T) {
-	carrier := reasonenv.EncodeSignature("native-signature", "thought")
+	carrier := reasonenv.EncodeSignature("", "native-signature", "thought")
 	req, _, _ := mustParse(t, `{"model":"edge/model","input":[{"type":"reasoning","encrypted_content":"`+carrier+`","summary":[]}]}`, nil)
 	item := req.Input[0].(canon.ReasoningItem)
 	if item.Signature != "native-signature" || item.Content != "thought" || !item.State.IsEmpty() {
 		t.Fatalf("reasoning=%+v", item)
+	}
+	marked := reasonenv.EncodeSignature("other/model", "native-signature", "thought")
+	req, _, _ = mustParse(t, `{"model":"edge/model","input":[{"type":"reasoning","encrypted_content":"`+marked+`","summary":[]}]}`, nil)
+	if item := req.Input[0].(canon.ReasoningItem); item.Signature != marked || item.Content != "thought" {
+		t.Fatalf("a signature lost the origin that issued it: %+v", item)
 	}
 	plain, _, _ := mustParse(t, `{"model":"edge/model","input":[{"type":"reasoning","encrypted_content":"opaque-state","summary":[]}]}`, nil)
 	if plain.Input[0].(canon.ReasoningItem).State != (canon.OpaqueRef{Store: canon.StoreWire, Key: "opaque-state"}) {
