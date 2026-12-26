@@ -230,34 +230,96 @@ func TestStreamEOFWithoutTerminal(t *testing.T) {
 }
 
 func TestMalformedToolArgumentsFailTurn(t *testing.T) {
-	payload := sse(
-		ssePart("message_start", `{"type":"message_start","message":{}}`),
-		ssePart("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_x","name":"f"}}`),
-		ssePart("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{oops"}}`),
-		ssePart("content_block_stop", `{"type":"content_block_stop","index":0}`),
-	)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(payload))
-	}))
-	defer server.Close()
-	runner := New(Options{BaseURL: server.URL})
-	sink := &collectingSink{}
-	err := runner.Run(t.Context(), provider.RunRequest{
-		Request: baseRequest(),
-		Target:  provider.Target{BaseURL: server.URL, APIKeyRef: "k"},
-	}, sink)
-	if err == nil {
-		t.Fatalf("expected RunError, got nil")
+	start := ssePart("message_start", `{"type":"message_start","message":{}}`) +
+		ssePart("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_x","name":"f"}}`) +
+		ssePart("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{oops"}}`) +
+		ssePart("content_block_stop", `{"type":"content_block_stop","index":0}`)
+	for name, tail := range map[string]string{
+		"normal stop": ssePart("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"}}`),
+		"a later block was cut, not this one": ssePart("content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`) +
+			ssePart("message_delta", `{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			payload := sse(start, tail, ssePart("message_stop", `{"type":"message_stop"}`))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(payload))
+			}))
+			defer server.Close()
+			sink := &collectingSink{}
+			err := New(Options{BaseURL: server.URL}).Run(t.Context(), provider.RunRequest{
+				Request: baseRequest(),
+				Target:  provider.Target{BaseURL: server.URL, APIKeyRef: "k"},
+			}, sink)
+			var re *provider.RunError
+			if !errors.As(err, &re) {
+				t.Fatalf("error = %v, want *provider.RunError", err)
+			}
+			if re.Class != provider.ClassServer || re.Kind != provider.TerminalOmitted {
+				t.Fatalf("class %d kind %d", re.Class, re.Kind)
+			}
+			if terminalEvents(sink.events) != 0 {
+				t.Fatalf("terminal emitted before failure")
+			}
+		})
 	}
-	var re *provider.RunError
-	if !errors.As(err, &re) {
-		t.Fatalf("error = %T", err)
+}
+
+func TestTurnCutInsideABlockReportsTheStopReason(t *testing.T) {
+	args := func(partial string) string {
+		raw, _ := json.Marshal(partial)
+		return ssePart("content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":`+string(raw)+`}}`)
 	}
-	if re.Class != provider.ClassServer || re.Kind != provider.TerminalOmitted {
-		t.Fatalf("class %d kind %d", re.Class, re.Kind)
+	open := func(block string) string {
+		return ssePart("content_block_start", `{"type":"content_block_start","index":1,"content_block":`+block+`}`)
 	}
-	if terminalEvents(sink.events) != 0 {
-		t.Fatalf("terminal emitted before failure")
+	write, exec := open(`{"type":"tool_use","id":"cut","name":"write"}`), open(`{"type":"tool_use","id":"cut","name":"exec"}`)
+	closed := ssePart("content_block_stop", `{"type":"content_block_stop","index":1}`)
+	limit, refused := canon.Incomplete(canon.IncompleteMaxOutputTokens), canon.Incomplete(canon.IncompleteContentFilter)
+	for _, tt := range []struct {
+		name, cut, stop string
+		status          canon.Status
+		thinking        string
+	}{
+		{"call left open", write + args(`{"path":"a.txt","content":"half`), "max_tokens", limit, ""},
+		{"call closed", write + args(`{"path":"a.txt","content":"half`) + closed, "max_tokens", limit, ""},
+		{"call closed before its arguments", write + closed, "max_tokens", limit, ""},
+		{"context window", write + args(`{"path":`), "model_context_window_exceeded", limit, ""},
+		{"refusal", write + args(`{"path":`) + closed, "refusal", refused, ""},
+		{"freeform call left open", exec + args(`{"input":"rm -r build/ca`), "max_tokens", limit, ""},
+		{"freeform call closed", exec + args(`{"input":"rm -r build/ca`) + closed, "max_tokens", limit, ""},
+		{"text", open(`{"type":"text","text":""}`) + ssePart("content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"half"}}`), "max_tokens", limit, ""},
+		{"thinking", open(`{"type":"thinking","thinking":""}`) + ssePart("content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"half"}}`), "max_tokens", limit, "half"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := runWithTools(t, sse(
+				ssePart("message_start", `{"type":"message_start","message":{}}`),
+				ssePart("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"done","name":"write"}}`),
+				ssePart("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}`),
+				ssePart("content_block_stop", `{"type":"content_block_stop","index":0}`),
+				tt.cut,
+				ssePart("message_delta", `{"type":"message_delta","delta":{"stop_reason":"`+tt.stop+`"},"usage":{"output_tokens":7}}`),
+				ssePart("message_stop", `{"type":"message_stop"}`),
+			), []canon.Tool{canon.FunctionTool{Name: "write"}, canon.CustomToolDef{Name: "exec"}})
+			var calls []canon.Item
+			var thinking string
+			for _, ev := range sink.events {
+				if done, ok := ev.(canon.ItemFinished); ok {
+					if r, ok := done.Item.(canon.ReasoningItem); ok {
+						thinking += r.Content
+						continue
+					}
+					calls = append(calls, done.Item)
+				}
+			}
+			want := []canon.Item{canon.FunctionCall{ID: "done", CallID: "done", Name: "write", Arguments: []byte("{}")}}
+			if !reflect.DeepEqual(calls, want) || thinking != tt.thinking {
+				t.Fatalf("finished items = %+v, thinking = %q", calls, thinking)
+			}
+			last := sink.events[len(sink.events)-1]
+			if end, ok := last.(canon.TurnFinished); !ok || end.Status != tt.status || end.Usage.OutputTokens != 7 {
+				t.Fatalf("terminal = %+v, want %+v", last, tt.status)
+			}
+		})
 	}
 }
 
