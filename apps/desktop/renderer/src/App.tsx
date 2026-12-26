@@ -18,7 +18,7 @@ import { SIDEBAR_KEY, historyAvailability, initialSidebarOpen, viewForShortcut, 
 import { bridge } from './bridge'
 import { ExperimentalView } from './views/ExperimentalView'
 import { AppearanceView } from './views/AppearanceView'
-import { BootScreen, useDaemonBoot } from './boot'
+import { BootScreen, PortInUseScreen, useDaemonBoot } from './boot'
 import { ConnectLinkDialog } from './components/ConnectLinkDialog'
 
 const VIEW_ICONS: Record<View, string> = {
@@ -98,30 +98,39 @@ interface ConnectTarget {
 }
 
 export function App(): JSX.Element {
+  const [updater, setUpdater] = useState<UpdaterStatus | null>(null)
+  useEffect(() => {
+    let waiting = true
+    const unsubscribe = bridge.updater.onStatus((next) => {
+      waiting = false
+      setUpdater(next)
+    })
+    void bridge.updater.status().then((status) => {
+      if (waiting) setUpdater(status)
+    }, () => {})
+    return () => {
+      waiting = false
+      unsubscribe()
+    }
+  }, [])
+
   return (
     <AppearanceProvider>
-      <ExperimentalFlagsProvider>
+      <ExperimentalFlagsProvider appVersion={updater?.currentVersion ?? ''}>
         <ActiveHostProvider>
-          <AppShell />
+          <AppShell updater={updater} />
         </ActiveHostProvider>
       </ExperimentalFlagsProvider>
     </AppearanceProvider>
   )
 }
 
-function AppShell(): JSX.Element {
+function AppShell({ updater }: { readonly updater: UpdaterStatus | null }): JSX.Element {
   const [view, setView] = useState<View>(readCurrentView())
   const { flags } = useExperimentalFlags()
   const machinesVisible = flags.remoteInstall
   const [daemon, setDaemon] = useState<DaemonStatus | null>(null)
   const [daemonUnreachable, setDaemonUnreachable] = useState(false)
-  const [updater, setUpdater] = useState<UpdaterStatus | null>(null)
-  useEffect(() => {
-    const version = updater?.currentVersion ?? ''
-    const installedRc = /-rc\.[0-9]+$/.test(version)
-    if (version === '' && !flags.rcChannel) return
-    void bridge.updater.setRcChannel(flags.rcChannel || installedRc)
-  }, [flags.rcChannel, updater?.currentVersion])
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     let stored: string | null = null
     try {
@@ -173,22 +182,22 @@ function AppShell(): JSX.Element {
   }, [view])
 
   useEffect(() => {
-    let cancelled = false
-    void bridge.daemon.status().then(
-      (status) => {
-        if (!cancelled) setDaemon(status)
-      },
-      () => {
-        if (!cancelled) setDaemonUnreachable(true)
-      },
-    )
+    let waiting = true
     const unsubscribe = bridge.daemon.onStatus((next) => {
-      if (cancelled) return
+      waiting = false
       setDaemon(next)
       setDaemonUnreachable(false)
     })
+    void bridge.daemon.status().then(
+      (status) => {
+        if (waiting) setDaemon(status)
+      },
+      () => {
+        if (waiting) setDaemonUnreachable(true)
+      },
+    )
     return () => {
-      cancelled = true
+      waiting = false
       unsubscribe()
     }
   }, [])
@@ -218,12 +227,6 @@ function AppShell(): JSX.Element {
     }, () => {})
     return unsubscribe
   }, [openConnect])
-
-  useEffect(() => {
-    const unsubscribe = bridge.updater.onStatus(setUpdater)
-    void bridge.updater.status().then(setUpdater, () => {})
-    return unsubscribe
-  }, [])
 
   const visibleViews = VIEWS.filter((entry) => entry.view !== 'machines' || machinesVisible)
   const visibleIds = visibleViews.map((entry) => entry.view)
@@ -273,6 +276,7 @@ function AppShell(): JSX.Element {
   })
 
   const daemonPill = daemonPillState(daemon, daemonUnreachable)
+  const blockedPort = daemon?.blockedPort ?? null
 
   const daemonLabel = daemonPill.label
   const pid = daemon?.pid
@@ -324,7 +328,9 @@ function AppShell(): JSX.Element {
       </aside>
       <main className="app" id="main" ref={mainRef} tabIndex={-1}>
         <div className="wrap">
-          {boot.kind === 'booting' && host === 'local' ? (
+          {host === 'local' && blockedPort !== null ? (
+            <PortInUseScreen port={blockedPort} />
+          ) : boot.kind === 'booting' && host === 'local' ? (
             <BootScreen phase={boot} />
           ) : (
             <>
@@ -336,7 +342,7 @@ function AppShell(): JSX.Element {
           )}
         </div>
       </main>
-      {connect !== null ? (
+      {connect !== null && (connect.host !== 'local' || blockedPort === null) ? (
         <ConnectLinkDialog
           key={`${connect.host}\n${connect.link}`}
           link={connect.link}

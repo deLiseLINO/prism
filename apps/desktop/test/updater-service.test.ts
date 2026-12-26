@@ -22,7 +22,7 @@ class FakeAutoUpdater extends EventEmitter implements AppUpdater {
   checkForUpdatesSpy = vi.fn()
 
   checkForUpdates(): Promise<unknown> {
-    this.checkForUpdatesSpy()
+    this.checkForUpdatesSpy(this.channel)
     this.emit('checking-for-update')
     return Promise.resolve({})
   }
@@ -123,6 +123,55 @@ describe('UpdaterService', () => {
     expect(fake.allowPrerelease).toBe(false)
   })
 
+  it('waits for a slow stored opt-out before checking an RC build', async () => {
+    const fake = new FakeAutoUpdater()
+    const { service } = await makeService(fake, '1.0.1-rc.1')
+    service.start()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fake.checkForUpdatesSpy).not.toHaveBeenCalled()
+    service.setRcChannel(false)
+    service.setRcChannel(false)
+    expect(fake.checkForUpdatesSpy.mock.calls).toEqual([['latest']])
+  })
+
+  it('ignores results from a check that started before the channel changed', async () => {
+    const fake = new FakeAutoUpdater()
+    const pending = Promise.withResolvers<unknown>()
+    const { service } = await makeService(fake)
+    vi.spyOn(fake, 'checkForUpdates').mockReturnValueOnce(pending.promise)
+    service.setRcChannel(true)
+    service.setRcChannel(false)
+    fake.emit('update-available', { version: '1.3.0-rc.1' })
+    fake.emit('error', new Error('old channel failed'))
+    pending.reject(new Error('old channel failed'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fake.checkForUpdatesSpy.mock.calls).toEqual([['latest']])
+    expect(service.status).toMatchObject({ state: 'checking', availableVersion: null, error: null })
+    fake.emit('update-not-available')
+    expect(service.status.state).toBe('up-to-date')
+  })
+
+  it('waits for the old download to finish before fetching from the new channel', async () => {
+    const fake = new FakeAutoUpdater()
+    const download = Promise.withResolvers<string[]>()
+    const { service } = await makeService(fake)
+    const statuses = record(service)
+    vi.spyOn(fake, 'checkForUpdates').mockResolvedValueOnce({ downloadPromise: download.promise })
+    service.setRcChannel(true)
+    fake.emit('update-available', { version: '1.3.0-rc.1' })
+    await vi.advanceTimersByTimeAsync(0)
+    service.setRcChannel(false)
+    expect(fake.checkForUpdatesSpy).not.toHaveBeenCalled()
+    fake.emit('update-downloaded', { version: '1.3.0-rc.1' })
+    download.resolve([])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fake.checkForUpdatesSpy.mock.calls).toEqual([['latest']])
+    expect(statuses.some((status) => status.downloadedVersion !== null)).toBe(false)
+    fake.emit('update-available', { version: '1.2.0' })
+    fake.emit('update-downloaded', { version: '1.2.0' })
+    expect(service.status.downloadedVersion).toBe('1.2.0')
+  })
+
   it('first poll fires after the initial delay, then re-arms at the poll interval', async () => {
     const fake = new FakeAutoUpdater()
     const { service } = await makeService(fake)
@@ -151,6 +200,8 @@ describe('UpdaterService', () => {
     const rc = new FakeAutoUpdater()
     const rcService = await makeService(rc, '1.0.0-rc.1')
     rcService.service.start()
+    rcService.service.setRcChannel(true)
+    expect(rc.checkForUpdatesSpy).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1000)
     rc.emit('update-not-available', { version: '1.0.0-rc.1' })
     await vi.advanceTimersByTimeAsync(2000)
@@ -171,6 +222,10 @@ describe('UpdaterService', () => {
     expect(service.status.state).toBe('downloaded')
     expect(service.status.downloadedVersion).toBe('1.2.0')
     expect(service.status.progress).toBe(100)
+    service.setRcChannel(false)
+    await service.check()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(fake.checkForUpdatesSpy).toHaveBeenCalledTimes(1)
     const last = statuses[statuses.length - 1]
     expect(last.state).toBe('downloaded')
     expect(last.availableVersion).toBe('1.2.0')
@@ -210,6 +265,21 @@ describe('UpdaterService', () => {
     expect(quitApp).toHaveBeenCalledTimes(1)
     service.performInstall()
     expect(fake.quitAndInstallSpy).toHaveBeenCalledWith(false, true)
+  })
+
+  it('reports an installer error emitted by the updater without checking again', async () => {
+    const fake = new FakeAutoUpdater()
+    const { service } = await makeService(fake)
+    await service.check()
+    fake.emit('update-available', { version: '1.2.0' })
+    fake.emit('update-downloaded', { version: '1.2.0' })
+    service.install()
+    fake.quitAndInstallSpy.mockImplementation(() => fake.emit('error', new Error('install failed')))
+    service.performInstall()
+    expect(service.status).toMatchObject({ state: 'error', errorStage: 'install', downloadedVersion: '1.2.0' })
+    await service.check()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(fake.checkForUpdatesSpy).toHaveBeenCalledTimes(1)
   })
 
   it('emitter errors while downloading map to error(download) and are logged', async () => {

@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -42,8 +45,8 @@ func newFake(t *testing.T) *fake {
 			f.daemonUp = false
 			return nil
 		},
-		Kill:     func(pid int) error { f.events = append(f.events, "kill"); f.alive[pid] = false; return nil },
-		PortBusy: func(string) bool { return false },
+		Kill:    func(pid int) error { f.events = append(f.events, "kill"); f.alive[pid] = false; return nil },
+		Foreign: func(context.Context, string) bool { return false },
 	}
 	return f
 }
@@ -121,11 +124,54 @@ func TestStopKillsDaemonIgnoringTerm(t *testing.T) {
 }
 
 func TestStartReportsForeignPortHolder(t *testing.T) {
+	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/health" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected health request: %s, headers %v", r.URL, r.Header)
+		}
+		io.WriteString(w, "<html>Another program</html>")
+	}))
+	defer listener.Close()
 	f := newFake(t)
-	f.svc.Spawn = func([]string) error { return nil }
-	f.svc.PortBusy = func(string) bool { return true }
-	_, err := f.svc.Start(context.Background(), Daemon{Listen: "127.0.0.1:1"})
-	if err == nil || !strings.Contains(err.Error(), "non-prism process") {
+	f.svc.Foreign = foreignHolder
+	addr := listener.Listener.Addr().String()
+	_, err := f.svc.Start(t.Context(), Daemon{Listen: addr})
+	var stderr strings.Builder
+	if !errors.Is(err, ErrPortInUse) || fail(&stderr, err) != 3 || !strings.Contains(stderr.String(), addr) {
+		t.Fatalf("start error = %v, stderr = %q", err, stderr.String())
+	}
+	if len(f.events) != 0 {
+		t.Fatalf("started on an occupied port: %v", f.events)
+	}
+}
+
+func TestForeignHolderIgnoresPrismAndSlowOrClosedListeners(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if slow {
+				<-r.Context().Done()
+				return
+			}
+			io.WriteString(w, `{"status":"ok","version":"1.0.0","id":"other","pid":42}`)
+		}))
+		addr := srv.Listener.Addr().String()
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		blocked := foreignHolder(ctx, addr)
+		cancel()
+		srv.Close()
+		if blocked || foreignHolder(t.Context(), addr) {
+			t.Fatalf("reported busy before or after listener closed (slow=%v)", slow)
+		}
+	}
+}
+
+func TestStartReportsPortTakenDuringLaunch(t *testing.T) {
+	f := newFake(t)
+	f.svc.Tries = 1
+	busy := false
+	f.svc.Spawn = func([]string) error { busy = true; return nil }
+	f.svc.Foreign = func(context.Context, string) bool { return busy }
+	_, err := f.svc.Start(t.Context(), Daemon{Listen: "127.0.0.1:1"})
+	if !errors.Is(err, ErrPortInUse) {
 		t.Fatalf("err = %v", err)
 	}
 }

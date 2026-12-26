@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { HostId } from '@prism/contracts'
-import { currentHost, useActiveHost } from '../ActiveHost'
+import { useActiveHost } from '../ActiveHost'
 import { api } from '../api'
 import { useExperimentalFlags } from '../experimental'
 import {
   ALL_MACHINES,
   encodeScope,
-  fetchMachines,
   initialScope,
   machineLabel,
   machineShade,
@@ -19,13 +18,14 @@ import {
   type Machine,
   type MachineFailure,
   type MachineFetch,
+  type MachineLoader,
   type MachineScope,
   type MachineTokens,
 } from '../machines'
 import { Banner } from './Ui'
 
 export type MachineScopeState =
-  | { readonly kind: 'single' }
+  | { readonly kind: 'single'; readonly host: HostId }
   | {
       readonly kind: 'scoped'
       readonly machines: readonly Machine[]
@@ -62,7 +62,7 @@ export function useMachineScope(): MachineScopeState {
     }
   }, [enabled, host])
 
-  if (!enabled || !machines.some((machine) => !machine.local)) return { kind: 'single' }
+  if (!enabled || !machines.some((machine) => !machine.local)) return { kind: 'single', host }
   return {
     kind: 'scoped',
     machines,
@@ -75,24 +75,26 @@ export function useMachineScope(): MachineScopeState {
 }
 
 export function scopeKey(state: MachineScopeState): string {
-  if (state.kind === 'single') return 'single'
+  if (state.kind === 'single') return `single:${state.host}`
   return `${encodeScope(state.scope)} ${state.machines.map((machine) => machine.id).join(' ')}`
 }
 
 export async function loadAcross<T, M>({
   state,
-  load,
+  loader,
   merge,
 }: {
   readonly state: MachineScopeState
-  readonly load: (host: HostId) => Promise<T>
+  readonly loader: MachineLoader<T>
   readonly merge: (results: readonly MachineFetch<T>[], machineOrder: readonly HostId[]) => M
 }): Promise<M> {
   if (state.kind === 'single') {
-    const machine = currentHost()
-    return merge([{ machine, ok: true, value: await load(machine) }], [machine])
+    const machine = state.host
+    const [result] = await loader.round([machine])
+    if (result?.ok !== true) throw new Error(result?.message ?? 'request failed')
+    return merge([result], [machine])
   }
-  const results = await fetchMachines(scopeTargets(state.scope, state.machines), load)
+  const results = await loader.round(scopeTargets(state.scope, state.machines))
   const failures = results.flatMap((result) => (result.ok ? [] : [result]))
   if (failures.length === results.length) throw unavailableError(failures, state.machines)
   return merge(
@@ -230,7 +232,13 @@ export function MachineFailures({
   return (
     <div className="machine-failures">
       {failures.map((failure) => (
-        <Banner key={failure.machine} tone="warn" title={`Could not load ${machineLabel(machines, failure.machine)}: ${failure.message}`} />
+        <Banner
+          key={failure.machine}
+          tone={failure.pending === true ? 'info' : 'warn'}
+          title={failure.pending === true
+            ? `Waiting for ${machineLabel(machines, failure.machine)}. Its data will appear here when it answers.`
+            : `Could not load ${machineLabel(machines, failure.machine)}: ${failure.message}`}
+        />
       ))}
     </div>
   )

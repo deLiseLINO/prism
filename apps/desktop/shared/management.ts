@@ -34,13 +34,22 @@ export class ManagementProxy {
       try {
         body = JSON.parse(text)
       } catch {
+        // Prism answers in JSON, so other text under a success status came from another program.
+        if (response.ok && response.status !== 204) return { ok: false, status: response.status, error: 'The answer did not come from Prism' }
         body = text
       }
       return { ok: response.ok, status: response.status, body }
     } catch (error) {
-      return { ok: false, status: 0, error: error instanceof Error ? error.message : String(error) }
+      return { ok: false, status: 0, error: unansweredReason(error) }
     }
   }
+}
+
+function unansweredReason(error: unknown): string {
+  if (error instanceof Error && error.name === 'TimeoutError') return 'Prism did not answer in time'
+  // fetch reports every connection failure as a TypeError.
+  if (error instanceof TypeError) return 'Prism is not responding'
+  return error instanceof Error ? error.message : String(error)
 }
 
 export function validateManagementCall(input: unknown): ManagementCall {

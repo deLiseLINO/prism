@@ -8,16 +8,16 @@ import (
 
 func TestExperimentalFlagsPersistInTheConfig(t *testing.T) {
 	env := newEnv(t)
-	want := map[string]bool{"remoteInstall": true}
+	want := map[string]bool{"remoteInstall": true, "rcChannel": false}
 
 	assertErrorBody(t, env.do(t, http.MethodPut, "/api/v1/experimental/bad-name", `{"enabled":true}`), http.StatusBadRequest, "invalid_value")
 
-	for _, flag := range []string{"remoteInstall", "otherAgents"} {
+	for _, flag := range []string{"remoteInstall", "rcChannel"} {
 		if rec := env.do(t, http.MethodPut, "/api/v1/experimental/"+flag, `{"enabled":true}`); rec.Code != http.StatusOK {
 			t.Fatalf("enable %s: status %d, body %s", flag, rec.Code, rec.Body.String())
 		}
 	}
-	off := env.do(t, http.MethodPut, "/api/v1/experimental/otherAgents", `{"enabled":false}`)
+	off := env.do(t, http.MethodPut, "/api/v1/experimental/rcChannel", `{"enabled":false}`)
 	if got := decodeBody[ExperimentalResponse](t, off).Flags; !maps.Equal(got, want) {
 		t.Fatalf("after disable = %v, want %v", got, want)
 	}

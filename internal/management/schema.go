@@ -75,17 +75,19 @@ type Provider struct {
 }
 
 type ResolvedFacts struct {
-	ContextWindow   int      `json:"contextWindow"`
-	ContextSource   string   `json:"contextSource"`
-	MaxOutput       int      `json:"maxOutput"`
-	MaxOutputSource string   `json:"maxOutputSource"`
-	Image           bool     `json:"image"`
-	ImageSource     string   `json:"imageSource"`
-	Efforts         []string `json:"efforts,omitempty"`
-	EffortsSource   string   `json:"effortsSource"`
-	Wire            string   `json:"wire,omitempty"`
-	WireSource      string   `json:"wireSource,omitempty"`
-	Kind            string   `json:"kind,omitempty"`
+	ContextWindow   int    `json:"contextWindow"`
+	ContextSource   string `json:"contextSource"`
+	MaxOutput       int    `json:"maxOutput"`
+	MaxOutputSource string `json:"maxOutputSource"`
+	Image           bool   `json:"image"`
+	ImageSource     string `json:"imageSource"`
+	// ImageDefault is the image input a model returns to without a manual one.
+	ImageDefault  bool     `json:"imageDefault"`
+	Efforts       []string `json:"efforts,omitempty"`
+	EffortsSource string   `json:"effortsSource"`
+	Wire          string   `json:"wire,omitempty"`
+	WireSource    string   `json:"wireSource,omitempty"`
+	Kind          string   `json:"kind,omitempty"`
 	// Cost is the catalog list price in USD per million tokens, the one a
 	// model returns to without a manual price; CostSource is "catalog" or
 	// "none" (Cost omitted).

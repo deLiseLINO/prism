@@ -72,14 +72,14 @@ export interface ModelSettingsDraft {
 
 export function draftFromSettings(
   settings: ModelSettingsView | undefined,
-  resolvedImage = false,
+  imageDefault = false,
 ): ModelSettingsDraft {
   return {
     alias: settings?.alias ?? '',
     contextWindow: settings?.contextWindow ?? null,
     maxOutput: settings?.maxOutput ?? null,
     cost: settings?.cost ?? null,
-    imageInput: settings?.imageInput ?? resolvedImage,
+    imageInput: settings?.imageInput ?? imageDefault,
     imageTouched: settings?.imageInput !== undefined,
     effortsOverride: (settings?.reasoningEfforts?.length ?? 0) > 0,
     efforts: new Set(settings?.reasoningEfforts ?? []),
@@ -107,7 +107,8 @@ export interface ModelSettingsModalProps {
   readonly fallbackContextWindow: number
   readonly providerWire: string
   readonly contextSource?: ContextSource
-  readonly resolvedImage?: boolean
+  // Image input the model has without a manual setting.
+  readonly imageDefault?: boolean
   readonly fallbackMaxOutput?: number
   readonly maxOutputSource?: FactSource
   readonly fallbackCost?: ModelCostView
@@ -133,7 +134,7 @@ export function ModelSettingsModal({
   fallbackContextWindow,
   providerWire,
   contextSource = 'global',
-  resolvedImage = false,
+  imageDefault = false,
   fallbackMaxOutput = 0,
   maxOutputSource = 'none',
   fallbackCost,
@@ -145,7 +146,7 @@ export function ModelSettingsModal({
   onCancel,
   onSave,
 }: ModelSettingsModalProps): JSX.Element {
-  const [draft, setDraft] = useState<ModelSettingsDraft>(() => draftFromSettings(initial, resolvedImage))
+  const [draft, setDraft] = useState<ModelSettingsDraft>(() => draftFromSettings(initial, imageDefault))
   const [custom, setCustom] = useState(() => contextCustomText(initial))
 
   const [maxText, setMaxText] = useState(() => (initial?.maxOutput === undefined ? '' : String(initial.maxOutput)))
@@ -186,10 +187,10 @@ export function ModelSettingsModal({
   }
 
   function resetAll(): void {
-    setDraft(draftFromSettings(initial, resolvedImage))
-    setCustom(contextCustomText(initial))
-    setMaxText(initial?.maxOutput === undefined ? '' : String(initial.maxOutput))
-    setPrices(costText(initial?.cost ?? null))
+    setDraft(draftFromSettings(undefined, imageDefault))
+    setCustom('')
+    setMaxText('')
+    setPrices(costText(null))
   }
 
   function setContextOverride(on: boolean): void {
@@ -247,6 +248,8 @@ export function ModelSettingsModal({
   const costOver = draft.cost !== null
   const priceErrors = costOver ? COST_LEGS.filter((leg) => priceProblem(prices[leg.key]) !== null) : []
   const saveDisabled = busy || aliasError !== null || priceErrors.length > 0 || (draft.effortsOverride && draft.efforts.size === 0)
+  const nothingToReset = draft.alias === '' && !ctxOver && !maxOver && maxText === '' && !costOver &&
+    !draft.imageTouched && !draft.effortsOverride && !wireOver
 
   return (
     <Dialog
@@ -257,7 +260,7 @@ export function ModelSettingsModal({
       error={error && <p className="msm-note msm-error" role="alert">{error.message}</p>}
       footer={
         <>
-          <Button tone="ghost" onClick={resetAll} disabled={busy}>
+          <Button tone="ghost" onClick={resetAll} disabled={busy || nothingToReset}>
             Reset to defaults
           </Button>
           <span className="ctl-spacer" />

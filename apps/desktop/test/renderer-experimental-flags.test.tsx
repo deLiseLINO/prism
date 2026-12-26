@@ -6,6 +6,7 @@ import { EXPERIMENTAL_FLAGS, ExperimentalFlagsProvider } from '../renderer/src/e
 import { InstallCell } from '../renderer/src/components/InstallCell'
 import { ExperimentalView } from '../renderer/src/views/ExperimentalView'
 import { api } from '../renderer/src/api'
+import { bridge } from '../renderer/src/bridge'
 import type { AgentStatus } from '@prism/contracts'
 
 const status: AgentStatus = {
@@ -35,11 +36,11 @@ let daemonFlags: Record<string, boolean>
 
 beforeEach(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true)
+  vi.mocked(bridge.updater.setRcChannel).mockClear()
   daemonFlags = {}
   vi.spyOn(api, 'experimental').mockImplementation(async () => ({ flags: { ...daemonFlags } }))
   vi.spyOn(api, 'setExperimentalFlag').mockImplementation(async (flag, enabled) => {
-    if (enabled) daemonFlags[flag] = true
-    else delete daemonFlags[flag]
+    daemonFlags[flag] = enabled
     return { flags: { ...daemonFlags } }
   })
   element = document.createElement('div')
@@ -54,9 +55,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function mount(children: ReactNode): Promise<void> {
+async function mount(children: ReactNode, appVersion = ''): Promise<void> {
   await act(async () => {
-    root.render(<ExperimentalFlagsProvider>{children}</ExperimentalFlagsProvider>)
+    root.render(<ExperimentalFlagsProvider appVersion={appVersion}>{children}</ExperimentalFlagsProvider>)
   })
 }
 
@@ -102,6 +103,28 @@ describe('experimental flags', () => {
     root = createRoot(element)
     await mount(<ExperimentalView />)
     expect(flagCard('Other agents').querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true)
+  })
+
+  it('defaults an RC build to on, then honors off across restarts and stale window settings', async () => {
+    await mount(<ExperimentalView />, '1.0.1-rc.1')
+    const rc = flagCard('RC update channel').querySelector('input')!
+    expect(rc.checked).toBe(true)
+    expect(bridge.updater.setRcChannel).toHaveBeenCalledWith(true)
+    await act(async () => rc.click())
+    expect(rc.checked).toBe(false)
+    expect(bridge.updater.setRcChannel).toHaveBeenLastCalledWith(false)
+
+    act(() => root.unmount())
+    root = createRoot(element)
+    vi.mocked(bridge.updater.setRcChannel).mockClear()
+    window.localStorage.setItem('prism-experimental', JSON.stringify({ rcChannel: true }))
+    const pending = Promise.withResolvers<{ flags: Record<string, boolean> }>()
+    vi.mocked(api.experimental).mockReturnValueOnce(pending.promise)
+    await mount(<ExperimentalView />, '1.0.1-rc.1')
+    expect(bridge.updater.setRcChannel).not.toHaveBeenCalled()
+    await act(async () => pending.resolve({ flags: daemonFlags }))
+    expect(flagCard('RC update channel').querySelector('input')!.checked).toBe(false)
+    expect(vi.mocked(bridge.updater.setRcChannel).mock.calls).toEqual([[false]])
   })
 
   it('puts the switch back when the daemon refuses the write', async () => {

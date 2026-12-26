@@ -92,7 +92,7 @@ export interface ContextWindowWrite {
 }
 
 // Mirrors internal/management/experimental.go ExperimentalResponse, returned by
-// GET /api/v1/experimental and PUT /api/v1/experimental/{flag}. Lists only the flags that are on.
+// GET /api/v1/experimental and PUT /api/v1/experimental/{flag}. A flag nobody switched is absent.
 export interface ExperimentalView {
   readonly flags: Readonly<Record<string, boolean>>
 }
@@ -120,6 +120,8 @@ export interface ResolvedFacts {
   readonly maxOutputSource: 'listing' | 'catalog' | 'none'
   readonly image: boolean
   readonly imageSource: 'manual' | 'listing' | 'catalog' | 'none'
+  // Image input without the manual override; absent on older daemons.
+  readonly imageDefault?: boolean
   readonly wire?: string
   readonly wireSource?: 'model' | 'provider'
   readonly kind?: 'image'

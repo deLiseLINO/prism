@@ -79,6 +79,14 @@ describe('update mini row', () => {
     expect(vi.mocked(bridge.updater.check)).not.toHaveBeenCalled()
   })
 
+  it('does not offer another check after an installation fails', () => {
+    const html = renderToString(<UpdateMini status={status({
+      state: 'error', errorStage: 'install', downloadedVersion: '1.3.0', error: 'not writable',
+    })} />)
+    expect(html).toContain('Install failed. Restart Prism.')
+    expect(html).not.toContain('<button')
+  })
+
   it('renders plain text on error without canRetry', () => {
     const html = renderToString(<UpdateMini status={status({ state: 'error', error: 'boom', canRetry: false })} />)
     expect(html).toContain('update error')

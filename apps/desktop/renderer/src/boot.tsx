@@ -65,16 +65,40 @@ export function BootScreen({
   if (phase.kind !== 'booting') return null
   return (
     <div className="boot" role="status" aria-busy="true" aria-label={`Prism is starting: ${phase.label}`}>
-      <svg className="boot-mark" width="52" height="52" viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M10 2 18.5 17H1.5L10 2Z" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
-        <path d="M10 2v15M6.3 12.4 10 17l3.7-4.6" fill="none" stroke="currentColor" strokeWidth="0.8" opacity="0.55" />
-      </svg>
+      <BootMark />
       <p className="boot-name">Prism</p>
       <p className="boot-status">
         <span className="dot dot-muted dot-boot-pulse" aria-hidden="true" />
         <span>{phase.label}</span>
       </p>
       <span className="boot-line skel" aria-hidden="true" />
+    </div>
+  )
+}
+
+function BootMark({ still = false }: { readonly still?: boolean }): JSX.Element {
+  return (
+    <svg className={`boot-mark${still ? ' boot-mark--still' : ''}`} width="52" height="52" viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M10 2 18.5 17H1.5L10 2Z" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
+      <path d="M10 2v15M6.3 12.4 10 17l3.7-4.6" fill="none" stroke="currentColor" strokeWidth="0.8" opacity="0.55" />
+    </svg>
+  )
+}
+
+/* Shown instead of any view while another program holds the daemon's port. The
+   supervisor keeps trying, so the screen needs no button. */
+export function PortInUseScreen({ port }: { readonly port: number }): JSX.Element {
+  return (
+    <div className="boot" role="alert">
+      <BootMark still />
+      <p className="boot-name">Port {port} is taken</p>
+      <p className="boot-text">
+        Another program on this computer is using port {port}, so Prism can’t start. Close that program and Prism will start by itself.
+      </p>
+      <p className="boot-status">
+        <span className="dot dot-warn dot-boot-pulse" aria-hidden="true" />
+        <span>Waiting for port {port}…</span>
+      </p>
     </div>
   )
 }
