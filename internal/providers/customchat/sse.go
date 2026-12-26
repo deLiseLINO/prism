@@ -167,7 +167,7 @@ func (s *streamer) handleFrame(f sseFrame) error {
 	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF {
 		return s.protocolError("malformed upstream stream frame")
 	}
-	if _, ok := payload["error"]; ok {
+	if payload["error"] != nil {
 		return s.failedTurn([]byte(f.data))
 	}
 	if s.terminalEmitted {
