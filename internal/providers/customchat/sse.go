@@ -242,7 +242,11 @@ func (s *streamer) handleFrame(f sseFrame) error {
 }
 
 func (s *streamer) handleDelta(delta map[string]any) error {
-	if text := reasoningDelta(delta); text != "" {
+	thinking, content, err := contentText(delta["content"])
+	if err != nil {
+		return s.protocolError(err.Error())
+	}
+	if text := reasoningText(delta, thinking); text != "" {
 		if err := s.ensureReasoningOpen(); err != nil {
 			return err
 		}
@@ -251,12 +255,12 @@ func (s *streamer) handleDelta(delta map[string]any) error {
 			return err
 		}
 	}
-	if text, ok := delta["content"].(string); ok && text != "" {
+	if content != "" {
 		if err := s.ensureMessageOpen(); err != nil {
 			return err
 		}
-		s.msgText.WriteString(text)
-		if err := s.emit(canon.TextDelta{ItemID: s.msgID, Text: text}); err != nil {
+		s.msgText.WriteString(content)
+		if err := s.emit(canon.TextDelta{ItemID: s.msgID, Text: content}); err != nil {
 			return err
 		}
 	}
@@ -339,10 +343,8 @@ func announcesNewCall(open *openTool, call map[string]any) bool {
 // call data. Gateways send frames after the finish reason that keep keys such
 // as role or an empty content, and those frames carry nothing to lose.
 func deltaCarriesOutput(delta map[string]any) bool {
-	if text, ok := delta["content"].(string); ok && text != "" {
-		return true
-	}
-	if reasoningDelta(delta) != "" {
+	thinking, content, err := contentText(delta["content"])
+	if err != nil || content != "" || reasoningText(delta, thinking) != "" {
 		return true
 	}
 	switch calls := delta["tool_calls"].(type) {
@@ -356,14 +358,15 @@ func deltaCarriesOutput(delta map[string]any) bool {
 }
 
 // Gateways name the thinking text differently; a chunk may carry several
-// aliases of the same text, so only the first non-empty one counts.
-func reasoningDelta(delta map[string]any) string {
+// aliases of the same text, so only the first non-empty one counts. The
+// thinking parts of the content are the last alias.
+func reasoningText(delta map[string]any, parts string) string {
 	for _, field := range []string{"reasoning_content", "reasoning", "reasoning_text"} {
 		if text, ok := delta[field].(string); ok && text != "" {
 			return text
 		}
 	}
-	return ""
+	return parts
 }
 
 func (s *streamer) handleToolCallDelta(call map[string]any) error {
