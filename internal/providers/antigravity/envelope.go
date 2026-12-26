@@ -34,9 +34,6 @@ type ModelSelection struct {
 var contentsOptions = gemini.ContentsOptions{Wire: "antigravity", SignatureStore: signatureStore, SignEveryCall: true}
 
 func BuildEnvelope(req canon.Request, project, requestID, sessionID string, selection ModelSelection) ([]byte, error) {
-	if req.Text.Verbosity != 0 && req.Text.Verbosity != canon.VerbosityDefault {
-		return nil, invalidRequestf("text verbosity is not representable on this wire")
-	}
 	claude := isClaudeModel(string(req.Model))
 	system, contents, err := gemini.BuildContents(req.Instructions, req.Input, contentsOptions)
 	if err != nil {

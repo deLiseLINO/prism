@@ -10,16 +10,24 @@ import (
 	"github.com/deLiseLINO/prism/internal/provider"
 )
 
-func TestNativeVerbosityRejectsBeforeDispatch(t *testing.T) {
-	calls := 0
-	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }))
-	defer up.Close()
-	req := baseRequest()
-	req.Text.Verbosity = canon.VerbosityHigh
-	err := New(Options{HTTP: up.Client()}).Run(t.Context(), provider.RunRequest{Request: req, Target: provider.Target{BaseURL: up.URL}}, &collectingSink{})
-	var re *provider.RunError
-	if !errors.As(err, &re) || re.Class != provider.ClassInvalidRequest || calls != 0 {
-		t.Fatalf("error=%v calls=%d", err, calls)
+// Clients send verbosity by default, so a wire without the field must serve
+// the request as if it was not set.
+func TestVerbosityLeavesTheRequestUnchanged(t *testing.T) {
+	r := New(Options{})
+	plain, err := r.render(baseRequest(), &provider.Target{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verbosity := range []canon.TextVerbosity{canon.VerbosityLow, canon.VerbosityMedium, canon.VerbosityHigh} {
+		req := baseRequest()
+		req.Text.Verbosity = verbosity
+		hinted, err := r.render(req, &provider.Target{}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(hinted.body) != string(plain.body) {
+			t.Fatalf("body = %s, want %s", hinted.body, plain.body)
+		}
 	}
 }
 

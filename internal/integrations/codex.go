@@ -578,7 +578,7 @@ type codexCatalogEntry struct {
 	IncludeAppsUsageInstructions   bool                  `json:"include_apps_usage_instructions"`
 	DefaultReasoningSummary        string                `json:"default_reasoning_summary"`
 	SupportVerbosity               bool                  `json:"support_verbosity"`
-	DefaultVerbosity               string                `json:"default_verbosity"`
+	DefaultVerbosity               string                `json:"default_verbosity,omitempty"`
 	ApplyPatchToolType             string                `json:"apply_patch_tool_type"`
 	WebSearchToolType              string                `json:"web_search_tool_type,omitempty"`
 	TruncationPolicy               codexTruncationPolicy `json:"truncation_policy"`
@@ -674,6 +674,10 @@ func RenderCodexCatalog(models []Model) string {
 			description = fmt.Sprintf("Routed via prism → %s.", provider)
 		}
 		levels, defaultLevel := codexReasoningLevelsFor(model)
+		verbosity := "low"
+		if model.NoVerbosity {
+			verbosity = ""
+		}
 		entries = append(entries, codexCatalogEntry{
 			Slug:                           model.ID,
 			DisplayName:                    model.ID,
@@ -688,8 +692,8 @@ func RenderCodexCatalog(models []Model) string {
 			IncludePluginUsageInstructions: true,
 			IncludeAppsUsageInstructions:   true,
 			DefaultReasoningSummary:        "none",
-			SupportVerbosity:               true,
-			DefaultVerbosity:               "low",
+			SupportVerbosity:               !model.NoVerbosity,
+			DefaultVerbosity:               verbosity,
 			ApplyPatchToolType:             "freeform",
 			// The wire drops web_search tools and items, so no web-search
 			// capability is advertised until the daemon implements search.

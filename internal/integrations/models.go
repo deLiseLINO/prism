@@ -32,6 +32,8 @@ type Model struct {
 	ReasoningEfforts       []string
 	DefaultReasoningEffort string
 	API                    string
+	// NoVerbosity marks a model whose upstream wire has no verbosity setting.
+	NoVerbosity bool
 	// Cost is the list price in USD per million tokens; nil leaves the
 	// client's own pricing in charge.
 	Cost *ModelCost

@@ -27,9 +27,6 @@ var safetyOff = []SafetySetting{
 // signature returns the remembered thought signature of a call the client
 // sent back without one. streamArgs asks the model to stream call arguments.
 func BuildRequest(req canon.Request, signature func(canon.CallID) string, streamArgs bool) (Request, error) {
-	if req.Text.Verbosity != 0 && req.Text.Verbosity != canon.VerbosityDefault {
-		return Request{}, fmt.Errorf("gemini: text verbosity is not representable on this wire")
-	}
 	system, contents, err := BuildContents(req.Instructions, req.Input, ContentsOptions{
 		Wire:                 wireName,
 		SignatureStore:       signatureStore,

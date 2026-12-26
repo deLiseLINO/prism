@@ -473,13 +473,18 @@ func TestIntegrationModelsMarkMessagesWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
+	noVerbosity := map[string]bool{}
 	for _, model := range integrationModels(m)() {
 		got[model.ID] = model.API
+		noVerbosity[model.ID] = model.NoVerbosity
 	}
 	want := map[string]string{"router/chat": "", "router/claude": "anthropic-messages", "gw/sonnet": "anthropic-messages"}
 	for id, api := range want {
 		if got[id] != api {
 			t.Fatalf("%s api = %q, want %q", id, got[id], api)
+		}
+		if noVerbosity[id] != (api != "") {
+			t.Fatalf("%s noVerbosity = %v", id, noVerbosity[id])
 		}
 	}
 }

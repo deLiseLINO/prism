@@ -96,6 +96,22 @@ func userTurn(text string) canon.Request {
 	}
 }
 
+func TestVerbosityLeavesTheRequestUnchanged(t *testing.T) {
+	req := userTurn("hi")
+	plain, err := gemini.BuildRequest(req, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Text.Verbosity = canon.VerbosityHigh
+	hinted, err := gemini.BuildRequest(req, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(hinted, plain) {
+		t.Fatalf("request = %+v, want %+v", hinted, plain)
+	}
+}
+
 type streamedCall struct {
 	name   string
 	callID canon.CallID
