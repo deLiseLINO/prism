@@ -30,7 +30,7 @@ export interface StateProps<T> {
   readonly state:
     | { readonly kind: 'idle' }
     | { readonly kind: 'loading' }
-    | { readonly kind: 'ready'; readonly value: T }
+    | { readonly kind: 'ready'; readonly value: T; readonly stale?: Error }
     | { readonly kind: 'error'; readonly error: Error }
   readonly children: (value: T) => ReactNode
   readonly loadingLabel?: string
@@ -100,6 +100,17 @@ export function Banner({ tone, title, action, children }: BannerProps): JSX.Elem
       </div>
       {action !== undefined ? <div className="banner__action">{action}</div> : null}
     </div>
+  )
+}
+
+/* Placed once per screen, above data that failed to reload. The data stays
+   visible and useAsync keeps retrying, so the notice leaves by itself. */
+export function StaleNotice({ state }: { readonly state: StateProps<unknown>['state'] }): JSX.Element | null {
+  if (state.kind !== 'ready' || state.stale === undefined) return null
+  return (
+    <Banner tone="warn" title="Showing the last loaded data. Reconnecting…">
+      {state.stale.message}
+    </Banner>
   )
 }
 

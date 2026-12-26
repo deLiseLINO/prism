@@ -30,4 +30,12 @@ describe('model settings after a concurrent change', () => {
     const current = { ...base, modelSettings: { a: draft } }
     expect(modelEdit(base, current, 'a', draft, false).modelSettings.a?.alias).toBe('after')
   })
+
+  it('drops every cleared field when another machine saved first', () => {
+    const saved = { ...original, contextWindow: 1000, imageInput: true, reasoningEfforts: ['low'], wire: 'chat' } as const
+    const opened = { ...base, modelSettings: { a: saved } }
+    const current = { ...base, modelSettings: { a: { ...saved, reasoningEfforts: ['low'], cost: { ...cost } } } }
+    const edit = modelEdit(opened, current, 'a', {}, false)
+    expect(JSON.parse(JSON.stringify(edit))).toEqual({ modelSettings: { a: {} } })
+  })
 })

@@ -4,7 +4,7 @@ import { api } from '../api'
 import { EditConflict, saveConfig } from '../configEdits'
 import { useActiveHost } from '../ActiveHost'
 import { getInstallRun, onInstallSettled, startInstall, useInstallRun } from '../installRuns'
-import { AsyncBoundary, Button, Confirm, Empty, Field, TextInput, Toggle } from '../components/Ui'
+import { AsyncBoundary, Button, Confirm, Empty, Field, StaleNotice, TextInput, Toggle } from '../components/Ui'
 import { PageHeader, Section, StatusChip } from '../components/Patterns'
 import { describeError, useAsync, useTask } from '../useAsync'
 
@@ -222,6 +222,7 @@ export function MachinesView(): JSX.Element {
   return (
     <section className="screen" aria-labelledby="h-machines">
       <PageHeader id="h-machines" icon="#i-cube" title="Machines" />
+      <StaleNotice state={hosts.state} />
       <Section title="Add a machine">
         <form
           className="panel mach-add ctl-row ctl-row--end"

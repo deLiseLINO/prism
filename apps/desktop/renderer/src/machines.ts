@@ -23,11 +23,13 @@ export const ALL_MACHINES: MachineScope = { kind: 'all' }
 
 export type MachineFetch<T> =
   | { readonly machine: HostId; readonly ok: true; readonly value: T }
-  | { readonly machine: HostId; readonly ok: false; readonly message: string }
+  | { readonly machine: HostId; readonly ok: false; readonly message: string; readonly pending?: true }
 
 export interface MachineFailure {
   readonly machine: HostId
   readonly message: string
+  // The machine has not answered yet; its request is still running.
+  readonly pending?: true
 }
 
 export type MachineRequest = RequestView & { readonly machine: HostId }
@@ -125,19 +127,64 @@ export function storeScope(scope: MachineScope): void {
   }
 }
 
-export function fetchMachines<T>(
-  hosts: readonly HostId[],
-  load: (host: HostId) => Promise<T>,
-): Promise<readonly MachineFetch<T>[]> {
-  return Promise.all(
-    hosts.map(async (machine): Promise<MachineFetch<T>> => {
-      try {
-        return { machine, ok: true, value: await load(machine) }
-      } catch (error: unknown) {
-        return { machine, ok: false, message: error instanceof Error ? error.message : String(error) }
-      }
-    }),
-  )
+// How long a round waits for every machine before it returns without the slow ones.
+export const SLOW_MACHINE_MS = 1_500
+
+interface MachineSlot<T> {
+  pending: Promise<void> | null
+  last: MachineFetch<T> | null
+}
+
+// Loads several machines at once without letting a slow one hold back the rest.
+// A request that outlives its round keeps running, and a later round picks up
+// its answer instead of asking again.
+export class MachineLoader<T> {
+  private readonly slots = new Map<HostId, MachineSlot<T>>()
+  private active = 0
+
+  constructor(private readonly load: (host: HostId) => Promise<T>) {}
+
+  get busy(): boolean {
+    return this.active > 0
+  }
+
+  async round(hosts: readonly HostId[]): Promise<readonly MachineFetch<T>[]> {
+    this.active++
+    try {
+      const slots = hosts.map((machine) => this.request(machine))
+      const running = (): Promise<void>[] => slots.flatMap((slot) => (slot.pending === null ? [] : [slot.pending]))
+      let timer = 0
+      const slow = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SLOW_MACHINE_MS)
+      })
+      await Promise.race([Promise.all(running()), slow])
+      clearTimeout(timer)
+      // With nothing to show yet, the first good answer is worth waiting for.
+      // Every request ends on its own timeout, so this wait ends too.
+      while (!slots.some((slot) => slot.last?.ok === true) && running().length > 0) await Promise.race(running())
+      return hosts.map((machine, index) =>
+        slots[index]?.last ?? { machine, ok: false, pending: true, message: 'still loading' },
+      )
+    } finally {
+      this.active--
+    }
+  }
+
+  private request(machine: HostId): MachineSlot<T> {
+    const slot = this.slots.get(machine) ?? { pending: null, last: null }
+    this.slots.set(machine, slot)
+    slot.pending ??= this.load(machine).then(
+      (value) => {
+        slot.last = { machine, ok: true, value }
+        slot.pending = null
+      },
+      (error: unknown) => {
+        slot.last = { machine, ok: false, message: error instanceof Error ? error.message : String(error) }
+        slot.pending = null
+      },
+    )
+    return slot
+  }
 }
 
 export function unavailableError(failures: readonly MachineFailure[], machines: readonly Machine[]): Error {
@@ -168,7 +215,7 @@ export function mergeRequests(results: readonly MachineFetch<RequestsView>[]): M
   let dropped = 0
   for (const result of results) {
     if (!result.ok) {
-      failures.push({ machine: result.machine, message: result.message })
+      failures.push({ machine: result.machine, message: result.message, ...(result.pending === true ? { pending: true } : {}) })
       continue
     }
     dropped += result.value.dropped
@@ -240,7 +287,7 @@ export function mergeStats(results: readonly MachineFetch<StatsResponseView>[], 
   const counts = new Map<HostId, number>()
   for (const result of ordered) {
     if (!result.ok) {
-      failures.push({ machine: result.machine, message: result.message })
+      failures.push({ machine: result.machine, message: result.message, ...(result.pending === true ? { pending: true } : {}) })
       continue
     }
     const { value, machine } = result

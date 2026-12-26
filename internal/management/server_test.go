@@ -1445,6 +1445,10 @@ func TestSyncModelsReplacesDiscoveredAndKeepsOverrides(t *testing.T) {
 	if settings.ContextWindow != 50000 || settings.ImageInput == nil || *settings.ImageInput {
 		t.Fatalf("manual override lost: %+v", settings)
 	}
+	facts := decodeBody[ProviderMutationResponse](t, rec).Provider.ResolvedFacts["kept"]
+	if facts.Image || facts.ImageSource != "manual" || !facts.ImageDefault {
+		t.Fatalf("manual image override hid the listing default: %+v", facts)
+	}
 	if stored.ModelSettings["kept"].ImageInput == stored.Discovered["kept"].Image {
 		t.Fatal("override pointer aliased discovered image")
 	}

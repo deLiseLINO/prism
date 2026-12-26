@@ -26,6 +26,9 @@ function rowFor(status: UpdaterStatus): Row | null {
     case 'installing':
       return { dot: 'warn', pulse: false, label: 'installing', retryable: false }
     case 'error':
+      if (status.errorStage === 'install') {
+        return { dot: 'danger', pulse: false, label: 'Install failed. Restart Prism.', retryable: false }
+      }
       return { dot: 'danger', pulse: false, label: 'update error', retryable: status.canRetry }
     default:
       return null

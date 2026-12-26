@@ -8,7 +8,10 @@ The React window subscribes to daemon status through the preload bridge. The sid
 - Initial fetch: `window.prism.daemon.status()` seeds the UI before the first push arrives.
 - Sidebar footer: `daemon <state>` with a tone dot (pulsing when ready, danger when failed or unreachable, warn for transitional states) and `pid N` when known. Shows `daemon …` before the first fetch and `daemon unreachable` if the fetch rejects. Hidden at widths of 1040px or less.
 - Overview daemon card: a chip plus `state` and `endpoint` rows. The chip reads `operational` when ready, `checking…` before the first fetch, `unreachable` on fetch failure, otherwise the state string. The endpoint row reads `unknown` before the first fetch and `not listening` when the daemon has no endpoint (idle).
-- Boot gate: the main pane shows a boot screen (`starting daemon…`, `restarting (attempt N)…`, `daemon stopped`, `waking up…`) until the daemon first reports ready, with a 20s timeout. A failed or unreachable status or the timeout also opens the requested view, even before a ready event.
+- Boot gate: the main pane shows a boot screen (`starting daemon…`, `restarting (attempt N)…`, `daemon stopped`, `waking up…`) until the daemon first reports ready, with a 20s timeout. An ordinary failure, unreachable status or timeout opens the requested view.
+- Port conflict: `Port N is taken` replaces the local view whenever the supervisor reports a blocked port, even after startup. `Waiting for port N…` stays visible until the port is free. The requested view returns automatically. A remote view stays open.
+- A downloaded update keeps its Restart button. Automatic and manual checks pause until restart or a channel change. An installation failure shows `Install failed. Restart Prism.` instead of offering to check again.
+- The RC update channel switch defaults to on for an RC build. Switch it off and reopen the app. The switch must stay off and the app must check for stable releases. Switching channels discards any old-channel result, even during a download.
 
 ## How to get to it (user POV)
 

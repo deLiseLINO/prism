@@ -7,6 +7,7 @@ The desktop starts or reuses the registered background service and polls its hea
 - Startup calls `prism service start` with the selected listen address, config, and web UI directory. A healthy registration of the same version is reused.
 - The registration is `$HOME/.prism/daemon.json`. It contains `id`, `pid`, `url`, and `version`. Health must report the same identity.
 - The desktop moves through `starting`, `ready`, `backoff`, and `failed`. Three missed health polls trigger recovery. Backoff is bounded, and a stable ready interval resets the retry count.
+- If another program answers the health request on the selected port, `service start` and `service restart` exit with code 3. The desktop reports `failed` with `blockedPort` set and retries `start` every three seconds without repeating the same status. A slow reply or a different Prism identity is not evidence of another program.
 - The Overview card renders the supervisor state and endpoint. Its chip maps `ready` to `operational`. The desktop status does not expose a daemon PID; read the registration and health response for ownership checks.
 - App quit calls `release()`, which cancels supervision timers. `prism service stop` is the explicit command that stops the registered service.
 - Detached daemon output goes to `$HOME/.prism/prism.log`, not the Electron profile directory.
@@ -32,6 +33,8 @@ bash verify/scripts/owned-runtime-proof.sh
 ```
 
 The runtime proof checks foreign-listener refusal, registered service identity, repeated stop, evidence durability, and publication failure handling.
+
+To check recovery, use an isolated port and a temporary HTTP listener that serves a text page there. Start the desktop on that port. It should say which port is taken, without showing a view or an error log. Stop only the temporary listener. The desktop should reach `ready` with `blockedPort: null` without a click.
 
 ## Gotchas
 

@@ -8,6 +8,8 @@ import (
 	"github.com/deLiseLINO/prism/internal/config"
 )
 
+// ExperimentalResponse lists the flags someone has switched. A flag that was
+// never switched is absent, so the app can apply its own default to it.
 type ExperimentalResponse struct {
 	Flags map[string]bool `json:"flags"`
 }
@@ -19,7 +21,7 @@ type ExperimentalFlagWrite struct {
 var experimentalFlagName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
 
 func (s *Server) experimentalGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, ExperimentalResponse{Flags: onFlags(s.cfg.Get().Config.Experimental)})
+	writeJSON(w, http.StatusOK, ExperimentalResponse{Flags: switchedFlags(s.cfg.Get().Config.Experimental)})
 }
 
 // experimentalFlagPut sets one flag. It writes over the current generation
@@ -41,11 +43,7 @@ func (s *Server) experimentalFlagPut(w http.ResponseWriter, r *http.Request) {
 		if doc.Experimental == nil {
 			doc.Experimental = map[string]bool{}
 		}
-		if body.Enabled {
-			doc.Experimental[flag] = true
-		} else {
-			delete(doc.Experimental, flag)
-		}
+		doc.Experimental[flag] = body.Enabled
 		updated, err := s.cfg.Update(doc, snap.Generation)
 		if errors.Is(err, config.ErrStaleGeneration) && attempt < 3 {
 			continue
@@ -54,17 +52,15 @@ func (s *Server) experimentalFlagPut(w http.ResponseWriter, r *http.Request) {
 			writeConfigError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, ExperimentalResponse{Flags: onFlags(updated.Config.Experimental)})
+		writeJSON(w, http.StatusOK, ExperimentalResponse{Flags: switchedFlags(updated.Config.Experimental)})
 		return
 	}
 }
 
-func onFlags(stored map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(stored))
-	for flag, on := range stored {
-		if on {
-			out[flag] = true
-		}
+// switchedFlags keeps the JSON field an object when nothing is stored.
+func switchedFlags(stored map[string]bool) map[string]bool {
+	if stored == nil {
+		return map[string]bool{}
 	}
-	return out
+	return stored
 }

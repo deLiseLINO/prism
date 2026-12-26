@@ -1,18 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RequestView, RequestsView, StatsOverviewView, StatsResponseView } from '@prism/contracts'
 import {
   ALL_MACHINES,
   decodeScope,
   encodeScope,
-  fetchMachines,
   initialScope,
+  MachineLoader,
   machinesFrom,
   mergeRequests,
   mergeStats,
   scopeCount,
+  SLOW_MACHINE_MS,
   stackSegments,
   type MachineFetch,
 } from '../renderer/src/machines'
+import { loadAcross } from '../renderer/src/components/MachineScope'
 
 function request(seq: number, startedAt: string, model = 'gpt-5.2'): RequestView {
   return {
@@ -84,15 +86,92 @@ describe('merged requests', () => {
   })
 
   it('keeps the rows of reachable machines when one machine fails', async () => {
-    const results = await fetchMachines(['local', 'edge', 'gw'], async (host) => {
+    const loader = new MachineLoader<RequestsView>(async (host) => {
       if (host === 'edge') throw new Error('ssh tunnel closed')
       return { requests: [request(1, `2026-11-07T10:00:0${host === 'gw' ? 2 : 1}Z`)], dropped: 0 }
     })
+    const results = await loader.round(['local', 'edge', 'gw'])
     const merged = mergeRequests(results)
     expect(merged.requests.map((row) => row.machine)).toEqual(['gw', 'local'])
     expect(merged.failures).toEqual([{ machine: 'edge', message: 'ssh tunnel closed' }])
     expect(scopeCount(ALL_MACHINES, merged.counts, MACHINES)).toBeUndefined()
     expect(scopeCount({ kind: 'machine', id: 'gw' }, merged.counts, MACHINES)).toBe(1)
+  })
+})
+
+describe('MachineLoader', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('returns fast machines without waiting for a slow one and picks up the slow answer without a second request', async () => {
+    vi.useFakeTimers()
+    const slow = Promise.withResolvers<RequestsView>()
+    const calls: string[] = []
+    const loader = new MachineLoader<RequestsView>((host) => {
+      calls.push(host)
+      if (host === 'edge') return slow.promise
+      return Promise.resolve({ requests: [request(1, '2026-11-07T10:00:01Z')], dropped: 0 })
+    })
+
+    const firstRound = loader.round(['local', 'edge'])
+    await vi.advanceTimersByTimeAsync(SLOW_MACHINE_MS)
+    const first = mergeRequests(await firstRound)
+    expect(first.requests.map((row) => row.machine)).toEqual(['local'])
+    expect(first.failures).toEqual([{ machine: 'edge', message: 'still loading', pending: true }])
+    expect(calls).toEqual(['local', 'edge'])
+
+    const secondRound = loader.round(['local', 'edge'])
+    expect(calls.filter((host) => host === 'edge')).toHaveLength(1)
+    slow.resolve({ requests: [request(2, '2026-11-07T10:00:09Z')], dropped: 0 })
+    const second = mergeRequests(await secondRound)
+    expect(second.requests.map((row) => row.machine)).toEqual(['edge', 'local'])
+    expect(second.failures).toEqual([])
+    expect(calls.filter((host) => host === 'edge')).toHaveLength(1)
+  })
+
+  it('recovers after a machine fails and retries on the next round', async () => {
+    let edgeAttempt = 0
+    const loader = new MachineLoader<RequestsView>(async (host) => {
+      if (host === 'edge' && edgeAttempt++ === 0) throw new Error('ssh tunnel closed')
+      return { requests: [request(1, '2026-11-07T10:00:05Z')], dropped: 0 }
+    })
+
+    const first = mergeRequests(await loader.round(['local', 'edge']))
+    expect(first.failures).toEqual([{ machine: 'edge', message: 'ssh tunnel closed' }])
+
+    const second = mergeRequests(await loader.round(['local', 'edge']))
+    expect(second.failures).toEqual([])
+    expect(second.requests.map((row) => row.machine)).toEqual(['local', 'edge'])
+  })
+
+  it('throws when all machines fail in loadAcross', async () => {
+    const loader = new MachineLoader<RequestsView>(async (host) => {
+      throw new Error(`${host} down`)
+    })
+    await expect(
+      loadAcross({
+        state: { kind: 'scoped', machines: MACHINES.slice(0, 2), scope: ALL_MACHINES, setScope: () => {} },
+        loader,
+        merge: mergeRequests,
+      }),
+    ).rejects.toThrow('This machine: local down; edge: edge down')
+  })
+
+  it('waits for the first answer when every machine is slow', async () => {
+    vi.useFakeTimers()
+    const slow = Promise.withResolvers<RequestsView>()
+    const loader = new MachineLoader<RequestsView>((host) =>
+      host === 'local' ? slow.promise : new Promise<RequestsView>(() => {}),
+    )
+    const round = loader.round(['local', 'edge'])
+    await vi.advanceTimersByTimeAsync(SLOW_MACHINE_MS * 4)
+    expect(loader.busy).toBe(true)
+    slow.resolve({ requests: [request(1, '2026-11-07T10:00:01Z')], dropped: 0 })
+    const merged = mergeRequests(await round)
+    expect(merged.requests.map((row) => row.machine)).toEqual(['local'])
+    expect(merged.failures).toEqual([{ machine: 'edge', message: 'still loading', pending: true }])
+    expect(loader.busy).toBe(false)
   })
 })
 

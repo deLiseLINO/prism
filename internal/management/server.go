@@ -915,6 +915,7 @@ func resolvedFacts(doc config.Document, id string, p config.Provider) map[string
 			MaxOutputSource: limit.Source,
 			Image:           img.Image,
 			ImageSource:     img.Source,
+			ImageDefault:    doc.ResolveImageFallback(id, model),
 			Efforts:         eff.Efforts,
 			EffortsSource:   eff.Source,
 		}

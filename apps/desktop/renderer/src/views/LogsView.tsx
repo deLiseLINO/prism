@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { AttemptView, RequestView } from '@prism/contracts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { AttemptView, RequestView, RequestsView } from '@prism/contracts'
 import { api } from '../api'
 import { useAsync } from '../useAsync'
-import { AsyncBoundary, Button, Empty, SearchInput } from '../components/Ui'
+import { AsyncBoundary, Button, Empty, SearchInput, StaleNotice } from '../components/Ui'
 import { Metric, PageHeader, Toolbar, ToolbarSpacer } from '../components/Patterns'
 import { loadAcross, MachineFailures, MachineMenu, MachineTag, scopeKey, useMachineScope } from '../components/MachineScope'
-import { machineLabel, mergeRequests, scopeCount, type MachineRequest, type MergedRequests } from '../machines'
+import { MachineLoader, machineLabel, mergeRequests, scopeCount, type MachineRequest, type MergedRequests } from '../machines'
 
 const AUTO_REFRESH_ACTIVE_MS = 1_000
 const AUTO_REFRESH_BACKGROUND_MS = 30_000
@@ -34,16 +34,17 @@ function statusTone(status: RequestView['status']): 'ok' | 'warn' | 'error' | 'i
   }
 }
 
-function formatTime(iso: string): string {
+export function formatLogTime(iso: string): { readonly label: string; readonly tooltip: string } {
   const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return '-'
-  const year = String(date.getUTCFullYear()).padStart(2, '0')
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(date.getUTCDate()).padStart(2, '0')
-  const hours = String(date.getUTCHours()).padStart(2, '0')
-  const minutes = String(date.getUTCMinutes()).padStart(2, '0')
-  const seconds = String(date.getUTCSeconds()).padStart(2, '0')
-  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`
+  if (Number.isNaN(date.getTime())) return { label: '-', tooltip: iso }
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const label = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  const offsetMinutes = -date.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const absOffset = Math.abs(offsetMinutes)
+  const offset = `UTC${sign}${pad(Math.floor(absOffset / 60))}:${pad(absOffset % 60)}`
+  const utcTime = `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`
+  return { label, tooltip: `${label} ${offset} (${utcTime} UTC)` }
 }
 
 function formatDuration(ms: number): string {
@@ -74,8 +75,11 @@ function outcomeTone(outcome: string): 'ok' | 'warn' | 'error' | 'muted' {
 
 export function LogsView(): JSX.Element {
   const machineScope = useMachineScope()
+  const loaderRef = useRef<MachineLoader<RequestsView> | null>(null)
+  loaderRef.current ??= new MachineLoader((host) => api.requests(undefined, host))
+  const loader = loaderRef.current
   const logs = useAsync<MergedRequests>(
-    () => loadAcross({ state: machineScope, load: (host) => api.requests(undefined, host), merge: mergeRequests }),
+    () => loadAcross({ state: machineScope, loader, merge: mergeRequests }),
     [scopeKey(machineScope)],
   )
   const [query, setQuery] = useState('')
@@ -86,21 +90,27 @@ export function LogsView(): JSX.Element {
   const showMachine = machineScope.kind === 'scoped' && machineScope.scope.kind === 'all'
 
   useEffect(() => {
-    const refresh = (): void => logs.refresh()
-    const timer = window.setInterval(
+    const refresh = (): void => {
+      if (!loader.busy) logs.refresh()
+    }
+    let timer = window.setInterval(
       refresh,
       document.hidden ? AUTO_REFRESH_BACKGROUND_MS : AUTO_REFRESH_ACTIVE_MS,
     )
     const onVisibility = (): void => {
       window.clearInterval(timer)
-      refresh()
+      timer = window.setInterval(
+        refresh,
+        document.hidden ? AUTO_REFRESH_BACKGROUND_MS : AUTO_REFRESH_ACTIVE_MS,
+      )
+      if (!document.hidden) refresh()
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [logs])
+  }, [logs.refresh, loader])
 
   const value = logs.state.kind === 'ready' ? logs.state.value : null
   const requests = value?.requests ?? []
@@ -164,6 +174,7 @@ export function LogsView(): JSX.Element {
           </Button>
         }
       />
+      <StaleNotice state={logs.state} />
       {menu !== null && requests.length === 0 ? <Toolbar label="Request filters">{menu}</Toolbar> : null}
       {value !== null ? <MachineFailures failures={value.failures} machines={machines} /> : null}
       <AsyncBoundary<MergedRequests>
@@ -302,6 +313,7 @@ function RequestRow({
   const liveMs = Number.isNaN(startedMs) ? 0 : Math.max(0, now - startedMs)
   const duration =
     request.status === 'open' && liveMs > 0 ? formatDuration(liveMs) : formatDuration(request.durationMs)
+  const time = formatLogTime(request.startedAt)
   return (
     <>
       <tr
@@ -316,8 +328,8 @@ function RequestRow({
         }}
       >
         <td>
-          <span className="num" title={request.startedAt}>
-            {formatTime(request.startedAt)}
+          <span className="num" title={time.tooltip}>
+            {time.label}
           </span>
         </td>
         {machine !== null ? (

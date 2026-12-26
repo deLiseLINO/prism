@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { api } from './api'
+import { bridge } from './bridge'
 
 // Before the daemon stored the flags, each window kept them under this key.
 // The first load moves them to the daemon and drops the key.
@@ -35,6 +36,9 @@ export const EXPERIMENTAL_FLAGS: readonly { flag: ExperimentalFlag; label: strin
 
 type ExperimentalState = Record<ExperimentalFlag, boolean>
 
+// Flags someone has switched, as the daemon stores them.
+type StoredFlags = Readonly<Record<string, boolean>>
+
 const DISABLED: ExperimentalState = { remoteInstall: false, agentActions: false, visionSidecar: false, otherAgents: false, rcChannel: false }
 
 function fromStored(stored: Readonly<Record<string, unknown>>): ExperimentalState {
@@ -66,29 +70,40 @@ function dropLegacyFlags(): void {
   }
 }
 
-async function loadFlags(): Promise<ExperimentalState> {
+async function loadFlags(): Promise<StoredFlags> {
   let view = await api.experimental()
+  if (typeof view.flags !== 'object' || view.flags === null) throw new Error('The answer did not come from Prism')
   for (const flag of legacyFlags()) {
-    if (view.flags[flag] !== true) view = await api.setExperimentalFlag(flag, true)
+    if (view.flags[flag] === undefined) view = await api.setExperimentalFlag(flag, true)
   }
   dropLegacyFlags()
-  return fromStored(view.flags)
+  return view.flags
 }
 
 export interface ExperimentalFlagsValue {
   readonly flags: ExperimentalState
+  // False until the daemon has reported the stored flags.
+  readonly loaded: boolean
+  readonly saving: boolean
   readonly setFlag: (flag: ExperimentalFlag, on: boolean) => void
 }
 
 const ExperimentalFlagsContext = createContext<ExperimentalFlagsValue>({
   flags: DISABLED,
+  loaded: false,
+  saving: false,
   setFlag: () => {},
 })
 
 // The local daemon stores the flags, so the desktop app and the web UI of one
 // machine show the same set. Until the daemon answers, every flag reads off.
-export function ExperimentalFlagsProvider({ children }: { readonly children: ReactNode }): JSX.Element {
-  const [flags, setFlags] = useState<ExperimentalState>(DISABLED)
+// An installed RC build follows the RC channel until someone switches it off.
+export function ExperimentalFlagsProvider({ children, appVersion = '' }: {
+  readonly children: ReactNode
+  readonly appVersion?: string
+}): JSX.Element {
+  const [stored, setStored] = useState<StoredFlags | null>(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -96,7 +111,7 @@ export function ExperimentalFlagsProvider({ children }: { readonly children: Rea
     const load = (): void => {
       loadFlags().then(
         (loaded) => {
-          if (active) setFlags(loaded)
+          if (active) setStored(loaded)
         },
         () => {
           if (active) timer = window.setTimeout(load, RETRY_MS)
@@ -110,13 +125,27 @@ export function ExperimentalFlagsProvider({ children }: { readonly children: Rea
     }
   }, [])
 
+  const loaded = stored !== null
+  const flags = stored === null ? DISABLED : fromStored(stored)
+  if (stored !== null && stored.rcChannel === undefined) flags.rcChannel = /-rc\.[0-9]+$/.test(appVersion)
+  useEffect(() => {
+    // Only the desktop has an app version and an updater.
+    if (loaded && appVersion !== '') void bridge.updater.setRcChannel(flags.rcChannel)
+  }, [loaded, appVersion, flags.rcChannel])
+
   const value: ExperimentalFlagsValue = {
     flags,
+    loaded,
+    saving,
     setFlag: (flag, on) => {
-      setFlags((prev) => ({ ...prev, [flag]: on }))
+      if (!loaded || saving) return
+      setSaving(true)
       api.setExperimentalFlag(flag, on).then(
-        (view) => setFlags(fromStored(view.flags)),
-        () => setFlags((prev) => ({ ...prev, [flag]: !on })),
+        (view) => {
+          setStored(view.flags)
+          setSaving(false)
+        },
+        () => setSaving(false),
       )
     },
   }
