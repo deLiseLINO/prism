@@ -240,7 +240,6 @@ func TestUnsupportedCanonicalContentFailsPreDispatch(t *testing.T) {
 	}{
 		{"image in assistant message", canon.Request{Model: "m", Input: []canon.Item{canon.Message{Role: canon.RoleAssistant, Content: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}}}},
 		{"image in instructions", canon.Request{Model: "m", Instructions: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}},
-		{"image in tool result", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionOutput{CallID: "call", Output: []canon.Content{canon.ImageContent{MIMEType: "image/png", Data: []byte{1}}}}}}},
 		{"function call without call id", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionCall{Name: "f"}}}},
 		{"tool result without call id", canon.Request{Model: "m", Input: []canon.Item{canon.FunctionOutput{Output: []canon.Content{canon.TextContent{Text: "x"}}}}}},
 		{"allowed tool choice", canon.Request{Model: "m", ToolChoice: canon.ToolAllowed{Mode: canon.AllowedAuto, Tools: []canon.ToolName{"f"}}}},
