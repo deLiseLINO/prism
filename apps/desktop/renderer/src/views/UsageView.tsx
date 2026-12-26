@@ -6,7 +6,7 @@ import type {
   UsageAccountView,
   UsageView,
 } from '@prism/contracts'
-import { AsyncBoundary, Button, Confirm, Empty, SearchInput } from '../components/Ui'
+import { AsyncBoundary, Button, Confirm, Empty, SearchInput, StaleNotice } from '../components/Ui'
 import { Metric, PageHeader, Section, Toolbar, ToolbarSpacer } from '../components/Patterns'
 import { useAsync, useTask, describeError } from '../useAsync'
 import { api } from '../api'
@@ -340,6 +340,7 @@ export function UsagePanel(): JSX.Element {
           </Button>
         }
       />
+      <StaleNotice state={usage.state} />
       {usage.state.kind === 'ready' ? (
         <div className="metrics">
           <Metric label="Accounts" value={String(accounts.length)} hint={`${providerNames.length} provider${providerNames.length === 1 ? '' : 's'}`} />

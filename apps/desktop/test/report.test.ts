@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { DaemonStatus } from '@prism/contracts'
 import { buildSnapshot, noteWindowLine, publicBody, sendReport, windowLogTail, type ReportSource } from '../main/report'
 
 vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '0.1.0' } }))
@@ -11,6 +12,7 @@ const status: DaemonStatus = {
   startedAt: '2026-09-27T18:00:00.000Z',
   lastExit: null,
   lastError: null,
+  blockedPort: null,
 }
 
 function source(workerUrl: string | null = 'https://reports.example/report', windowLog: () => string = () => ''): ReportSource {

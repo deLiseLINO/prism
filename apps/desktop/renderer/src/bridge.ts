@@ -35,7 +35,7 @@ async function healthAsDaemonStatus(): Promise<DaemonStatus> {
   if (!reply.ok || reply.status !== 200) {
     throw new Error(`prism: health check failed with status ${reply.status}`)
   }
-  return { state: 'ready', attempt: 0, pid: null, endpoint: window.location.origin, startedAt: null, lastExit: null, lastError: null }
+  return { state: 'ready', attempt: 0, pid: null, endpoint: window.location.origin, startedAt: null, lastExit: null, lastError: null, blockedPort: null }
 }
 
 const webDaemon: PrismBridge['daemon'] = {

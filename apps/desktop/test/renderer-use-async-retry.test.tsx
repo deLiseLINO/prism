@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 import { createElement, type ReactNode } from 'react'
-import { useAsync, type AsyncState } from '../renderer/src/useAsync'
+import { useAsync, type AsyncState, type UseAsyncResult } from '../renderer/src/useAsync'
 
 let container: HTMLDivElement | null = null
 let root: Root | null = null
@@ -96,5 +96,61 @@ describe('useAsync error retry', () => {
 
     expect(attempts).toBe(bounded)
     expect(states.at(-1)?.kind).toBe('error')
+  })
+
+  it('keeps the value while reloads fail and recovers by itself', async () => {
+    let answer: () => Promise<string> = () => Promise.resolve('old')
+    let hook: UseAsyncResult<string> | undefined
+    function Screen(): ReactNode {
+      hook = useAsync(() => answer(), [])
+      return null
+    }
+    await act(async () => root?.render(createElement(Screen)))
+    answer = () => Promise.reject(new Error('down'))
+    await act(async () => hook?.refresh())
+    expect(hook?.state).toEqual({ kind: 'ready', value: 'old', stale: new Error('down') })
+
+    // Longer than the budget of a screen that never had data.
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+    answer = () => Promise.resolve('new')
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_000) })
+    expect(hook?.state).toEqual({ kind: 'ready', value: 'new' })
+  })
+
+  it('does not let an answer asked for before set replace the newer data', async () => {
+    const early = Promise.withResolvers<string>()
+    const answers = [Promise.resolve('first'), early.promise, Promise.resolve('reloaded')]
+    const seen: AsyncState<string>[] = []
+    let hook: UseAsyncResult<string> | undefined
+    function Screen(): ReactNode {
+      hook = useAsync(() => answers.shift() ?? Promise.reject(new Error('too many loads')), [])
+      seen.push(hook.state)
+      return null
+    }
+    await act(async () => root?.render(createElement(Screen)))
+    await act(async () => hook?.refresh())
+    act(() => hook?.set('saved'))
+    await act(async () => early.resolve('before the save'))
+    expect(seen).not.toContainEqual({ kind: 'ready', value: 'before the save' })
+    expect(hook?.state).toEqual({ kind: 'ready', value: 'reloaded' })
+  })
+
+  it('does not pass off data of the previous selection as current', async () => {
+    let state: AsyncState<string> | undefined
+    function Screen({ machine }: { machine: string }): ReactNode {
+      state = useAsync(() => {
+        if (machine === 'one') return Promise.resolve('data of one')
+        return machine === 'slow' ? new Promise<string>(() => undefined) : Promise.reject(new Error('down'))
+      }, [machine]).state
+      return null
+    }
+    await act(async () => root?.render(createElement(Screen, { machine: 'one' })))
+    await act(async () => root?.render(createElement(Screen, { machine: 'slow' })))
+    await settle()
+    expect(state).toEqual({ kind: 'loading' })
+
+    await act(async () => root?.render(createElement(Screen, { machine: 'one' })))
+    await act(async () => root?.render(createElement(Screen, { machine: 'broken' })))
+    expect(state).toEqual({ kind: 'error', error: new Error('down') })
   })
 })

@@ -453,6 +453,9 @@ func TestCatalogFillsUnknownAndLosesToListing(t *testing.T) {
 	if doc.ResolveImageInput("p", "manual") {
 		t.Fatal("manual image false lost to catalog")
 	}
+	if !doc.ResolveImageFallback("p", "manual") || doc.ResolveImageFallback("p", "text") {
+		t.Fatal("clearing an image override must prefer the listing over the catalog")
+	}
 	if doc.ResolveImageInput("p", "text") {
 		t.Fatal("listing image false lost to catalog")
 	}

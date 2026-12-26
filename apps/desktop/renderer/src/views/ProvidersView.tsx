@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ModelCostView, ModelSettingsView, ProviderView, ProvidersView as ProvidersViewData } from '@prism/contracts'
-import { AsyncBoundary, Banner, Button, Confirm, Empty, SearchInput, Toggle } from '../components/Ui'
+import type { ModelCostView, ModelSettingsView, ProviderMutationResponse, ProviderView, ProvidersView as ProvidersViewData } from '@prism/contracts'
+import { AsyncBoundary, Banner, Button, Confirm, Empty, SearchInput, StaleNotice, Toggle } from '../components/Ui'
 import { Dialog, DialogSection, PageHeader, StatusChip } from '../components/Patterns'
 import { useAsync, useTask, describeError } from '../useAsync'
 import { ApiError, api } from '../api'
@@ -96,18 +96,52 @@ export function disabledAfterCatalogToggle(
   return turnOff ? [...kept, ...visible] : kept
 }
 
+// Prism did not answer: status 0 when nothing did, a success status when another
+// program did. Such an error says nothing about the change itself.
+function unanswered(error: Error): boolean {
+  return error instanceof ApiError && error.status < 300
+}
+
+interface SyncFailure {
+  readonly error: Error
+  // The provider the failed refresh ran against.
+  readonly provider: ProviderView
+}
+
+// A failed model refresh stops mattering once the provider connects differently
+// or a later listing got through. Lists of different model modes hold different
+// ids for the same models, so they prove nothing.
+export function syncFailureOutdated(failed: ProviderView, now: ProviderView): boolean {
+  if (
+    failed.wire !== now.wire ||
+    failed.baseURL !== now.baseURL ||
+    failed.credential.state !== now.credential.state ||
+    failed.credential.revision !== now.credential.revision
+  ) return true
+  if ((failed.modelMode ?? 'logical') !== (now.modelMode ?? 'logical')) return false
+  const listed = new Set(failed.syncedModels)
+  return (now.syncedModels ?? []).some((model) => !listed.has(model)) ||
+    Object.entries(now.discovered ?? {}).some(
+      ([model, facts]) => JSON.stringify(facts) !== JSON.stringify(failed.discovered?.[model]),
+    )
+}
+
 interface DetailProps {
   readonly provider: ProviderView
-  readonly generation: number
-  readonly globalContextWindow: number
+  readonly data: ProvidersViewData
+  // The latest reload failed and data is what loaded before it.
+  readonly stale: boolean
   readonly modelFilter: string
-  readonly onOptimistic: (id: string, patch: Partial<ProviderView>) => void
-  readonly onMutated: () => void
+  // Shows patch while save runs, then the saved provider, or the loaded one again when save fails.
+  readonly onChange: (id: string, patch: Partial<ProviderView>, save: () => Promise<ProviderMutationResponse>) => Promise<void>
+  readonly onSaved: (saved: ProviderMutationResponse) => void
+  readonly onReload: () => void
   readonly onEdit: () => void
   readonly onDelete: () => void
   readonly onToggleProvider: (provider: ProviderView) => void
 }
-function ProviderDetail({ provider, generation, globalContextWindow, modelFilter, onOptimistic, onMutated, onEdit, onDelete, onToggleProvider }: DetailProps): JSX.Element {
+function ProviderDetail({ provider, data, stale, modelFilter, onChange, onSaved, onReload, onEdit, onDelete, onToggleProvider }: DetailProps): JSX.Element {
+  const { generation } = data
   const [confirming, setConfirming] = useState(false)
   const [addModel, setAddModel] = useState('')
   const [editor, setEditor] = useState<{ model: string; adding: boolean; base: ProviderView; generation: number } | null>(null)
@@ -115,7 +149,7 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
   const [modelError, setModelError] = useState<Error | null>(null)
   const [savingModel, setSavingModel] = useState(false)
   const [toggleError, setToggleError] = useState<Error | null>(null)
-  const [syncError, setSyncError] = useState<Error | null>(null)
+  const [syncFailure, setSyncFailure] = useState<SyncFailure | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [freshModels, setFreshModels] = useState<readonly string[]>([])
   const [sortDisabled, setSortDisabled] = useState<readonly string[]>(provider.disabledModels ?? [])
@@ -128,80 +162,101 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
   const rawMode = provider.modelMode === 'raw'
   const hasFamilies = (provider.rawModels ?? []).length > 0 && provider.wire === 'antigravity'
 
+  const { dismiss } = task
+  const wasStaleRef = useRef(stale)
+  useEffect(() => {
+    if (stale) {
+      wasStaleRef.current = true
+      return
+    }
+    setToggleError((prev) => (prev !== null && unanswered(prev) ? null : prev))
+    setModelError((prev) => (prev !== null && unanswered(prev) ? null : prev))
+    dismiss(unanswered)
+    // A provider that lists slowly times out the refresh while Prism itself answers,
+    // so this error goes only after Prism was really away.
+    if (wasStaleRef.current) setSyncFailure((prev) => (prev !== null && unanswered(prev.error) ? null : prev))
+    wasStaleRef.current = false
+  }, [data, stale, dismiss])
+
+  useEffect(() => {
+    if (syncFailure !== null && syncFailureOutdated(syncFailure.provider, provider)) setSyncFailure(null)
+  }, [syncFailure, provider])
+
   async function switchMode(mode: 'logical' | 'raw'): Promise<void> {
     try {
-      await withProvider(provider, generation, (current, version) => api.setProviderModelMode(current.id, mode, version))
+      onSaved(await withProvider(provider, generation, (current, version) => api.setProviderModelMode(current.id, mode, version)))
       setToggleError(null)
       setFreshModels([])
     } catch (err: unknown) {
       setToggleError(err instanceof Error ? err : new Error(String(err)))
+      onReload()
     }
-    onMutated()
   }
 
   async function toggleModel(model: string): Promise<void> {
     const turnOff = !disabledModels.includes(model)
-    onOptimistic(provider.id, { disabledModels: disabledAfterCatalogToggle(disabledModels, [model], turnOff) })
+    const patch = { disabledModels: disabledAfterCatalogToggle(disabledModels, [model], turnOff) }
     try {
-      await editProvider(provider, generation, (current) => {
+      await onChange(provider.id, patch, () => editProvider(provider, generation, (current) => {
         if (!current.models?.includes(model)) throw new EditConflict(`Model ${model}`)
         return { disabledModels: disabledAfterCatalogToggle(current.disabledModels ?? [], [model], turnOff) }
-      })
+      }))
       setToggleError(null)
     } catch (err: unknown) {
       setToggleError(err instanceof Error ? err : new Error(String(err)))
     }
-    onMutated()
   }
 
   async function setAllModelsDisabled(disabled: boolean): Promise<void> {
     const scope = provider.wire === 'cline' ? cataloged : models
     const next = disabledAfterCatalogToggle(disabledModels, scope, disabled)
     if (next.length === disabledModels.length && next.every((model, i) => model === disabledModels[i])) return
-    onOptimistic(provider.id, { disabledModels: next })
     try {
-      await editProvider(provider, generation, (current) => {
+      await onChange(provider.id, { disabledModels: next }, () => editProvider(provider, generation, (current) => {
         if (current === provider) return { disabledModels: next }
         const listed = new Set(current.models)
         const off = new Set(disabledModels)
         const changed = scope.filter((model) => listed.has(model) && off.has(model) !== disabled)
         return { disabledModels: disabledAfterCatalogToggle(current.disabledModels ?? [], changed, disabled) }
-      })
+      }))
       setToggleError(null)
     } catch (err: unknown) {
       setToggleError(err instanceof Error ? err : new Error(String(err)))
     }
-    onMutated()
   }
 
   async function syncModels(): Promise<void> {
     if (syncing) return
     setSyncing(true)
-    setSyncError(null)
+    setSyncFailure(null)
     try {
       const before = new Set(models)
       const result = await api.syncProviderModels(provider.id, generation)
       setSortDisabled(result.provider.disabledModels ?? [])
       setFreshModels((result.provider.models ?? []).filter((m) => !before.has(m)))
+      onSaved(result)
     } catch (err: unknown) {
-      setSyncError(err instanceof Error ? err : new Error(String(err)))
+      setSyncFailure({ error: err instanceof Error ? err : new Error(String(err)), provider })
       setFreshModels([])
+      onReload()
     }
     setSyncing(false)
-    onMutated()
   }
 
   async function addModelSubmit(): Promise<void> {
     const value = addModel.trim()
     if (value === '' || modelIdTaken(models, provider.modelSettings, value)) return
-    const ok = await task.run(() => editProvider(provider, generation, (current) => {
+    const saved = await task.run(() => editProvider(provider, generation, (current) => {
       const listed = current.models ?? []
       if (modelIdTaken(listed, current.modelSettings, value)) throw new EditConflict(`Model ${value}`)
       return { models: [...listed, value] }
     }))
-    if (ok === undefined) return
+    if (saved === undefined) {
+      onReload()
+      return
+    }
     setAddModel('')
-    onMutated()
+    onSaved(saved)
   }
 
   async function saveModelSettings(draft: ModelSettingsDraft): Promise<void> {
@@ -210,9 +265,11 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
     const mine = draftToSettings(draft, base.wire)
     setSavingModel(true)
     try {
-      await editProvider(base, version, (current) => modelEdit(base, current, model, mine, adding))
-    } catch (error) {
-      setModelError(error instanceof Error ? error : new Error(String(error)))
+      onSaved(await editProvider(base, version, (current) => modelEdit(base, current, model, mine, adding)))
+    } catch (err: unknown) {
+      const error = err instanceof Error ? err : new Error(String(err))
+      setModelError(error)
+      if (unanswered(error)) onReload()
       return
     } finally {
       setSavingModel(false)
@@ -220,32 +277,34 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
     setModelError(null)
     setEditor(null)
     if (adding) setAddModel('')
-    onMutated()
   }
 
   async function removeModel(model: string): Promise<void> {
-    const nextModels = models.filter((m) => m !== model)
-    onOptimistic(provider.id, { models: nextModels, disabledModels: disabledModels.filter((m) => m !== model) })
+    const settings = { ...provider.modelSettings }
+    delete settings[model]
+    const patch = {
+      models: models.filter((m) => m !== model),
+      disabledModels: disabledModels.filter((m) => m !== model),
+    }
     try {
-      const settings = { ...provider.modelSettings }
-      delete settings[model]
-      await api.replaceProvider(provider.id, {
+      await onChange(provider.id, patch, () => api.replaceProvider(provider.id, {
         id: provider.id,
         expectedGeneration: generation,
-        models: nextModels,
-        disabledModels: disabledModels.filter((m) => m !== model),
+        ...patch,
         modelSettings: settings,
-      })
+      }))
+      setToggleError(null)
     } catch (err: unknown) {
       setToggleError(err instanceof Error ? err : new Error(String(err)))
     }
-    onMutated()
   }
 
   const settings = provider.modelSettings ?? {}
   const needle = modelFilter.trim().toLowerCase()
   const cataloged = provider.wire === 'cline' ? clineCatalogModels(models, catalog) : models
   const listedModels = visibleModelRows(cataloged, needle, settings)
+  // Refreshes bring a listed model back, so only the ones added by hand can be removed.
+  const removable = new Set(listedModels.filter((model) => !syncedModels.includes(model)))
 
   const visibleCount = needle === '' ? cataloged.length : listedModels.length
   const allOff = cataloged.length === 0 || cataloged.every((model) => disabledModels.includes(model))
@@ -358,6 +417,39 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
           </button>
         </span>
       </div>
+      {syncFailure !== null || toggleError !== null ? (
+        <div className="prov-models__errors">
+          {syncFailure !== null ? (
+            <Banner
+              tone="error"
+              title="Couldn’t refresh models"
+              action={<Button tone="ghost" size="sm" onClick={() => void syncModels()}>Try again</Button>}
+            >
+              {describeError(syncFailure.error)}
+            </Banner>
+          ) : null}
+          {toggleError !== null ? (
+            <Banner
+              tone="error"
+              title="Couldn’t change the model"
+              action={(
+                <Button
+                  tone="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setToggleError(null)
+                    onReload()
+                  }}
+                >
+                  Reload settings
+                </Button>
+              )}
+            >
+              {describeError(toggleError)}
+            </Banner>
+          ) : null}
+        </div>
+      ) : null}
       {visibleCount > 0 ? (
         <div className="prov-models__list" aria-label={`Models for ${provider.id}`}>
           {listedModels.slice().sort((a, b) => {
@@ -432,16 +524,20 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
                   >
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                   </button>
-                  <button
-                    type="button"
-                    className="ibtn ibtn--danger"
-                    onClick={() => void removeModel(model)}
-                    disabled={task.running}
-                    aria-label={`Remove ${model}`}
-                    title={`Remove ${model}`}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
-                  </button>
+                  {removable.has(model) ? (
+                    <button
+                      type="button"
+                      className="ibtn ibtn--danger"
+                      onClick={() => void removeModel(model)}
+                      disabled={task.running}
+                      aria-label={`Remove ${model}`}
+                      title={`Remove ${model}`}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+                    </button>
+                  ) : removable.size > 0 ? (
+                    <span className="prov-models__no-remove" aria-hidden="true" />
+                  ) : null}
                 </div>
               </div>
             )
@@ -478,10 +574,10 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
           providerId={provider.id}
           model={modalModel}
           isNew={editor.adding}
-          fallbackContextWindow={provider.resolvedFacts?.[modalModel]?.contextWindow ?? globalContextWindow}
+          fallbackContextWindow={provider.resolvedFacts?.[modalModel]?.contextWindow ?? data.contextWindow}
           providerWire={editor.base.wire}
           contextSource={provider.resolvedFacts?.[modalModel]?.contextSource ?? 'global'}
-          resolvedImage={provider.resolvedImage?.[modalModel] === true}
+          imageDefault={provider.resolvedFacts?.[modalModel]?.imageDefault ?? provider.resolvedImage?.[modalModel] === true}
           fallbackMaxOutput={provider.resolvedFacts?.[modalModel]?.maxOutput ?? 0}
           maxOutputSource={provider.resolvedFacts?.[modalModel]?.maxOutputSource ?? 'none'}
           fallbackCost={catalogCostFallback(provider, modalModel)}
@@ -494,7 +590,7 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
             if (savingModel) return
             setEditor(null)
             setModelError(null)
-            if (modelError) onMutated()
+            if (modelError) onReload()
           }}
           onSave={(draft) => void saveModelSettings(draft)}
         />
@@ -504,20 +600,8 @@ function ProviderDetail({ provider, generation, globalContextWindow, modelFilter
           <Banner tone="error" title="Couldn’t save changes">
             {describeError(task.error)}
             {task.error instanceof EditConflict || (task.error instanceof ApiError && task.error.code === 'stale_generation') ? (
-              <Button tone="ghost" size="sm" onClick={onMutated}>Reload settings</Button>
+              <Button tone="ghost" size="sm" onClick={onReload}>Reload settings</Button>
             ) : null}
-          </Banner>
-        ) : null}
-        {toggleError !== null ? (
-          <Banner tone="error" title="Couldn’t change the model">
-            {describeError(toggleError)}
-            <Button tone="ghost" size="sm" onClick={onMutated}>Reload settings</Button>
-          </Banner>
-        ) : null}
-        {syncError !== null ? (
-          <Banner tone="error" title="Couldn’t refresh models">
-            {describeError(syncError)}
-            <Button tone="ghost" size="sm" onClick={onMutated}>Reload settings</Button>
           </Banner>
         ) : null}
       </div>
@@ -594,19 +678,61 @@ export function ProvidersView({ focus, onFocused, onConnectLink }: ProvidersView
     for (const provider of list) next[provider.id] = !(provider.enabled ?? true)
     setSortDisabled(next)
   }, [])
-  const list = providers.state.kind === 'ready' ? providers.state.value.providers : []
+  // Changes still being saved, laid over the loaded data. One that fails is just
+  // dropped, so the screen falls back to what Prism last reported.
+  const [pending, setPending] = useState<readonly { readonly id: string; readonly patch: Partial<ProviderView> }[]>([])
+  const loaded = providers.state.kind === 'ready' ? providers.state.value : null
+  const stale = providers.state.kind === 'ready' && providers.state.stale !== undefined
+  const list = useMemo(
+    () => (loaded?.providers ?? []).map((provider) =>
+      pending.reduce((row, change) => (change.id === row.id ? { ...row, ...change.patch } : row), provider),
+    ),
+    [loaded, pending],
+  )
   useEffect(() => {
-    if (providers.state.kind !== 'ready' || snapshotTakenRef.current) return
+    if (loaded === null || snapshotTakenRef.current) return
     snapshotTakenRef.current = true
-    takeSortSnapshot(providers.state.value.providers)
-  }, [providers.state, takeSortSnapshot])
+    takeSortSnapshot(loaded.providers)
+  }, [loaded, takeSortSnapshot])
 
-  function applyOptimistic(id: string, patch: Partial<ProviderView>): void {
-    if (providers.state.kind !== 'ready') return
-    providers.set({
-      ...providers.state.value,
-      providers: providers.state.value.providers.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+  const { dismiss } = providerTask
+  useEffect(() => {
+    if (loaded !== null && !stale) dismiss(unanswered)
+  }, [loaded, stale, dismiss])
+
+  function showSaved(generation: number, change: (list: readonly ProviderView[]) => readonly ProviderView[]): void {
+    providers.set((current) => {
+      if (generation <= current.generation) return current
+      return {
+        ...current,
+        // A bigger step means changes this list has not loaded yet; keeping the old
+        // generation makes the next save read them first.
+        generation: generation === current.generation + 1 ? generation : current.generation,
+        providers: change(current.providers),
+      }
     })
+    providers.refresh()
+  }
+
+  function onSaved(saved: ProviderMutationResponse): void {
+    showSaved(saved.generation, (rows) => rows.map((row) => (row.id === saved.provider.id ? saved.provider : row)))
+  }
+
+  async function changeProvider(
+    id: string,
+    patch: Partial<ProviderView>,
+    save: () => Promise<ProviderMutationResponse>,
+  ): Promise<void> {
+    const change = { id, patch }
+    setPending((prev) => [...prev, change])
+    try {
+      onSaved(await save())
+    } catch (err: unknown) {
+      providers.refresh()
+      throw err
+    } finally {
+      setPending((prev) => prev.filter((entry) => entry !== change))
+    }
   }
   const needle = query.trim().toLowerCase()
   const filtered = useMemo(
@@ -627,17 +753,21 @@ export function ProvidersView({ focus, onFocused, onConnectLink }: ProvidersView
   const active = activeId === null ? null : list.find((p) => p.id === activeId) ?? null
 
   async function remove(id: string, generation: number): Promise<void> {
-    const ok = await providerTask.run(() => api.deleteProvider(id, generation))
-    if (ok !== undefined) setSelected(null)
-    providers.refresh()
+    const deleted = await providerTask.run(() => api.deleteProvider(id, generation))
+    if (deleted === undefined) {
+      providers.refresh()
+      return
+    }
+    setSelected(null)
+    showSaved(deleted.generation, (rows) => rows.filter((row) => row.id !== id))
   }
 
   async function toggleProvider(provider: ProviderView, generation: number): Promise<void> {
     if (providerTask.running) return
     const next = !(provider.enabled ?? true)
-    applyOptimistic(provider.id, { enabled: next })
-    await providerTask.run(() => editProvider(provider, generation, () => ({ enabled: next })))
-    providers.refresh()
+    await providerTask.run(() =>
+      changeProvider(provider.id, { enabled: next }, () => editProvider(provider, generation, () => ({ enabled: next }))),
+    )
   }
 
   return (
@@ -657,6 +787,7 @@ export function ProvidersView({ focus, onFocused, onConnectLink }: ProvidersView
           </>
         }
       />
+      <StaleNotice state={providers.state} />
       {providerTask.error && <Banner tone="error" title="Couldn’t change the provider">{describeError(providerTask.error)}</Banner>}
       <AsyncBoundary<ProvidersViewData>
         state={providers.state}
@@ -671,11 +802,12 @@ export function ProvidersView({ focus, onFocused, onConnectLink }: ProvidersView
             <div key={`detail-${active.id}`} className="prov-detail-wrap">
               <ProviderDetail
                 provider={active}
-                generation={all.generation}
-                globalContextWindow={all.contextWindow}
+                data={all}
+                stale={stale}
                 modelFilter={query}
-                onOptimistic={applyOptimistic}
-                onMutated={() => providers.refresh()}
+                onChange={changeProvider}
+                onSaved={onSaved}
+                onReload={() => providers.refresh()}
                 onEdit={() => setEditing(active.id)}
                 onDelete={() => void remove(active.id, all.generation)}
                 onToggleProvider={(p) => void toggleProvider(p, all.generation)}

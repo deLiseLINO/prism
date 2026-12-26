@@ -1,5 +1,23 @@
-import { describe, expect, it } from 'vitest'
-import { validateManagementCall } from '../shared/management'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ManagementProxy, validateManagementCall } from '../shared/management'
+
+describe('management responses', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('rejects successful non-Prism responses but allows empty delete replies', async () => {
+    const proxy = new ManagementProxy('http://127.0.0.1:4931')
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response('<html>Another program</html>'))
+      .mockResolvedValueOnce(new Response(''))
+      .mockResolvedValueOnce(new Response(null, { status: 204 })))
+    for (const path of ['/api/v1/providers', '/api/v1/accounts']) {
+      expect(await proxy.call({ method: 'GET', path })).toMatchObject({
+        ok: false, status: 200, error: 'The answer did not come from Prism',
+      })
+    }
+    expect(await proxy.call({ method: 'DELETE', path: '/api/v1/accounts/a' })).toMatchObject({ ok: true, status: 204 })
+  })
+})
 
 describe('management path validation', () => {
   it('accepts auth sessions and generation CAS query parameters', () => {

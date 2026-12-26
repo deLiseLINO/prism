@@ -1,4 +1,4 @@
-import type { AppUpdater } from 'electron-updater'
+import type { AppUpdater, CancellationToken } from 'electron-updater'
 import type { Unsubscribe, UpdaterStatus } from '@prism/contracts'
 import { DEFAULT_UPDATE_POLICY, initialModel, statusOf, step, type UpdateEffect, type UpdateEvent, type UpdatePolicy } from './machine'
 
@@ -26,6 +26,11 @@ export class UpdaterService {
   private readonly log: (line: string) => void
   private readonly policy: UpdatePolicy
   private followingRc: boolean
+  private waitingForFlags: boolean
+  private checkDue = false
+  private running = false
+  private recheck = false
+  private download?: CancellationToken
 
   constructor(
     private readonly options: UpdaterOptions,
@@ -38,19 +43,25 @@ export class UpdaterService {
     this.model = initialModel(options.currentVersion)
     this.policy = options.policy ?? DEFAULT_UPDATE_POLICY
     this.followingRc = /-rc\.[0-9]+$/.test(this.options.currentVersion)
+    this.waitingForFlags = this.followingRc
     if (deps.autoUpdater !== null) {
       deps.autoUpdater.autoDownload = true
       deps.autoUpdater.autoInstallOnAppQuit = false
-      this.applyChannel(deps.autoUpdater, /-rc\.[0-9]+$/.test(this.options.currentVersion))
+      this.applyChannel(deps.autoUpdater, this.followingRc)
       this.wireEmitter(deps.autoUpdater)
     }
   }
 
   setRcChannel(on: boolean): void {
     if (this.autoUpdater === null) return
+    this.waitingForFlags = false
+    if (this.followingRc === on) {
+      if (this.checkDue) this.dispatch({ type: 'check-due' })
+      return
+    }
     this.followingRc = on
     this.applyChannel(this.autoUpdater, on)
-    this.dispatch({ type: 'check-request' })
+    this.dispatch({ type: 'channel-changed' })
   }
 
   private applyChannel(autoUpdater: AppUpdater, requestRc: boolean): void {
@@ -92,6 +103,10 @@ export class UpdaterService {
 
   async check(): Promise<void> {
     if (this.autoUpdater === null) return
+    if (this.waitingForFlags) {
+      this.checkDue = true
+      return
+    }
     this.dispatch({ type: 'check-request' })
   }
 
@@ -121,6 +136,8 @@ export class UpdaterService {
 
   dispose(): void {
     this.clearTimer()
+    this.recheck = false
+    this.checkDue = false
     this.listeners.clear()
   }
 
@@ -150,17 +167,43 @@ export class UpdaterService {
 
   private async beginCheck(): Promise<void> {
     if (this.autoUpdater === null) return
-    this.dispatch({ type: 'check-started' })
+    this.clearTimer()
+    this.checkDue = false
+    // Concurrent calls share the same check and download in electron-updater.
+    // Ignore the previous channel's events until both promises settle.
+    if (this.running) {
+      this.recheck = true
+      this.download?.cancel()
+      return
+    }
+    this.running = true
     try {
-      await this.autoUpdater.checkForUpdates()
+      const result = await this.autoUpdater.checkForUpdates()
+      if (result === null && !this.recheck) this.dispatch({ type: 'disable' })
+      if (result?.downloadPromise) {
+        this.download = result.cancellationToken
+        if (this.recheck) this.download?.cancel()
+        await result.downloadPromise
+      }
     } catch (error) {
-      this.fail(error)
+      if (!this.recheck && this.model.state !== 'error') this.fail(error)
+    } finally {
+      this.download = undefined
+      this.running = false
+      if (this.recheck) {
+        this.recheck = false
+        void this.beginCheck()
+      }
     }
   }
 
   private armTimer(delayMs: number): void {
     this.clearTimer()
-    this.timer = setTimeout(() => this.dispatch({ type: 'check-due' }), delayMs)
+    this.timer = setTimeout(() => {
+      this.timer = null
+      if (this.waitingForFlags) this.checkDue = true
+      else this.dispatch({ type: 'check-due' })
+    }, delayMs)
   }
 
   private clearTimer(): void {
@@ -169,24 +212,33 @@ export class UpdaterService {
   }
 
   private wireEmitter(autoUpdater: AppUpdater): void {
-    autoUpdater.on('checking-for-update', () => this.dispatch({ type: 'check-started' }))
     autoUpdater.on('update-available', (info: { version?: string }) => {
-      if (typeof info?.version !== 'string') return
+      if (this.recheck || typeof info?.version !== 'string') return
       this.dispatch({ type: 'update-available', version: info.version })
       this.dispatch({ type: 'download-started' })
     })
-    autoUpdater.on('update-not-available', () => this.dispatch({ type: 'no-update' }))
+    autoUpdater.on('update-not-available', () => {
+      if (!this.recheck) this.dispatch({ type: 'no-update' })
+    })
     autoUpdater.on('download-progress', (progress: { percent?: number }) => {
-      if (typeof progress?.percent === 'number') this.dispatch({ type: 'download-progress', percent: progress.percent })
+      if (!this.recheck && typeof progress?.percent === 'number') this.dispatch({ type: 'download-progress', percent: progress.percent })
     })
     autoUpdater.on('update-downloaded', (info: { version?: string }) => {
-      const version = typeof info?.version === 'string' ? info.version : this.model.availableVersion ?? this.model.currentVersion
-      this.dispatch({ type: 'download-complete', version })
+      if (this.recheck) return
+      const version = info?.version ?? this.model.availableVersion
+      if (version !== null) this.dispatch({ type: 'download-complete', version })
     })
-    autoUpdater.on('error', (error: Error) => this.fail(error))
+    autoUpdater.on('error', (error: Error) => {
+      if (!this.recheck) this.fail(error)
+    })
   }
 
   private fail(error: unknown): void {
+    if (this.model.state === 'installing') {
+      this.log(`install failed: ${String(error)}`)
+      this.dispatch({ type: 'install-failure', error: String(error) })
+      return
+    }
     const stage = this.model.state === 'downloading' || this.model.state === 'available' ? 'download' : 'check'
     this.log(`${stage} failed (version ${this.options.currentVersion}, channel ${this.autoUpdater?.channel}): ${String(error)}`)
     this.dispatch(

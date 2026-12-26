@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as health from '../main/daemon/health'
 
 const runCliMock = vi.hoisted(() => vi.fn())
 const locateMock = vi.hoisted(() => vi.fn())
@@ -31,6 +32,7 @@ interface CliReply {
 const URL = 'http://127.0.0.1:4931'
 const ok: CliReply = { code: 0, stdout: `${URL}\n`, stderr: '' }
 const failure: CliReply = { code: 1, stdout: '', stderr: 'port 4931 is held by another process' }
+const busy: CliReply = { ...failure, code: 3 }
 
 const options = {
   port: 4931,
@@ -144,6 +146,50 @@ describe('DaemonSupervisor service lifecycle', () => {
     const status = await supervisor.restart()
     expect(serviceCalls()[1]).toEqual(['service', 'restart', '--listen', '127.0.0.1:4931'])
     expect(status.state).toBe('ready')
+  })
+
+  it('reports the blocked port once, then recovers without another user action', async () => {
+    replies = [busy, busy, busy, ok]
+    const supervisor = await makeSupervisor({ maxRestarts: 1 })
+    expect(await supervisor.start()).toMatchObject({ state: 'failed', blockedPort: 4931 })
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(runCliMock).toHaveBeenCalledTimes(3)
+    expect(recorded.map((status) => status.state)).toEqual(['starting', 'failed'])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(supervisor.status).toMatchObject({ state: 'ready', blockedPort: null, lastError: null })
+    expect(recorded.map((status) => status.state)).toEqual(['starting', 'failed', 'ready'])
+  })
+
+  it('notices when another program starts answering health polls after launch', async () => {
+    const { probeHealth } = await vi.importActual<typeof health>('../main/daemon/health')
+    probeMock.mockImplementation(probeHealth)
+    const supervisor = await makeSupervisor()
+    await supervisor.start()
+    replies = [busy]
+    vi.stubGlobal('fetch', async () => new Response('<html>Local server</html>'))
+    try {
+      await vi.advanceTimersByTimeAsync(3200)
+      expect(supervisor.status).toMatchObject({ state: 'failed', blockedPort: 4931 })
+    } finally {
+      supervisor.release()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not let a delayed port recheck or a queued restart run after stop', async () => {
+    const supervisor = await makeSupervisor()
+    const recheck = Promise.withResolvers<CliReply>()
+    replies = [busy]
+    await supervisor.start()
+    runCliMock.mockReturnValueOnce(recheck.promise)
+    await vi.advanceTimersByTimeAsync(3000)
+    const restart = supervisor.restart()
+    const stop = supervisor.stop()
+    recheck.resolve(busy)
+    await Promise.all([restart, stop])
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(serviceCalls().map((args) => args[1])).toEqual(['start', 'start', 'stop'])
+    expect(supervisor.status).toMatchObject({ state: 'stopped', blockedPort: null })
   })
 
   it('backs off then fails with stderr text when service start keeps failing', async () => {

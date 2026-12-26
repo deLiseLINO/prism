@@ -9,7 +9,7 @@ import type {
   IntegrationToggleResponse,
   IntegrationsView as IntegrationsViewData,
 } from '@prism/contracts'
-import { AsyncBoundary, Button, Confirm, DetailsList, Empty, Toggle } from '../components/Ui'
+import { AsyncBoundary, Button, Confirm, DetailsList, Empty, StaleNotice, Toggle } from '../components/Ui'
 import { PageHeader, StatusChip, Toolbar, ToolbarSpacer } from '../components/Patterns'
 import { InstallCell } from '../components/InstallCell'
 import { useActiveHost } from '../ActiveHost'
@@ -498,6 +498,7 @@ export function IntegrationsView(): JSX.Element {
   return (
     <section className="screen" aria-labelledby="h-integrations">
       <PageHeader id="h-integrations" icon="#i-puzzle" title="Integrations" />
+      <StaleNotice state={statuses.state} />
       <AsyncBoundary<IntegrationsViewData>
         state={statuses.state}
         loadingLabel={`Loading integrations on ${selected}…`}

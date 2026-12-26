@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,9 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/buildinfo"
 )
+
+// ErrPortInUse reports that another program listens on the daemon's address.
+var ErrPortInUse = errors.New("held by a non-prism process; free the port or choose another --listen")
 
 const (
 	DefaultListen = "127.0.0.1:10200"
@@ -34,7 +36,7 @@ type Service struct {
 	Alive     func(pid int) bool
 	Terminate func(pid int) error
 	Kill      func(pid int) error
-	PortBusy  func(addr string) bool
+	Foreign   func(ctx context.Context, addr string) bool
 	Interval  time.Duration
 	Tries     int
 }
@@ -49,7 +51,7 @@ func New() *Service {
 		Alive:     processAlive,
 		Terminate: terminate,
 		Kill:      kill,
-		PortBusy:  portBusy,
+		Foreign:   foreignHolder,
 		Interval:  pollInterval,
 		Tries:     pollTries,
 	}
@@ -80,6 +82,9 @@ func (s *Service) Start(ctx context.Context, d Daemon) (string, error) {
 			return "", err
 		}
 	}
+	if s.Foreign(ctx, d.Listen) {
+		return "", fmt.Errorf("address %s is %w", d.Listen, ErrPortInUse)
+	}
 	if err := s.Spawn(append([]string{"daemon", "--register"}, d.Args...)); err != nil {
 		return "", fmt.Errorf("start daemon: %w", err)
 	}
@@ -91,8 +96,8 @@ func (s *Service) Start(ctx context.Context, d Daemon) (string, error) {
 			return url, nil
 		}
 	}
-	if s.PortBusy(d.Listen) {
-		return "", fmt.Errorf("address %s is held by a non-prism process; free the port or choose another --listen", d.Listen)
+	if s.Foreign(ctx, d.Listen) {
+		return "", fmt.Errorf("address %s is %w", d.Listen, ErrPortInUse)
 	}
 	return "", fmt.Errorf("daemon did not become healthy; see %s", filepath.Join(s.StateDir, "prism.log"))
 }
@@ -166,13 +171,4 @@ func spawn(stateDir string, args []string) error {
 		return err
 	}
 	return cmd.Process.Release()
-}
-
-func portBusy(addr string) bool {
-	conn, err := net.DialTimeout("tcp", addr, time.Second)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
 }

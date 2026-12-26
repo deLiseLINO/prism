@@ -25,4 +25,6 @@ export interface DaemonStatus {
   readonly startedAt: string | null
   readonly lastExit: DaemonExit | null
   readonly lastError: string | null
+  // Port another program holds while the daemon waits for it; null otherwise.
+  readonly blockedPort: number | null
 }

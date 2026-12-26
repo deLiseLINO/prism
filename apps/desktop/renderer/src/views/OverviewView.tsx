@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { DaemonStatus, ProvidersView, ProviderView } from '@prism/contracts'
-import { AsyncBoundary, Banner, Button, Toggle } from '../components/Ui'
+import { AsyncBoundary, Banner, Button, StaleNotice, Toggle } from '../components/Ui'
 import { Metric, PageHeader, Section, SettingRow, StatusChip } from '../components/Patterns'
 import { navigateTo } from '../routing'
 import { useAsync, useTask, describeError, type UseAsyncResult } from '../useAsync'
@@ -61,10 +61,49 @@ export function ModelSelect({
   readonly disabled?: boolean
 }): ReactNode {
   const [open, setOpen] = useState(false)
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | undefined>(undefined)
+  const [menuUp, setMenuUp] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const btnRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const effectiveOpen = open && !disabled
+
+  // The card around the select clips its content, so the menu is placed against the window.
+  useLayoutEffect(() => {
+    if (!effectiveOpen) return
+    const updatePosition = (): void => {
+      const btn = btnRef.current
+      const menu = menuRef.current
+      if (btn === null || menu === null) return
+      // Rects are in window pixels, while sizes inside the zoomed page are scaled by its zoom.
+      const zoom = btn.currentCSSZoom || 1
+      const rect = btn.getBoundingClientRect()
+      const gap = 6
+      const margin = 8
+      const border = 2
+      const height = Math.min(224, menu.scrollHeight + border) * zoom
+      const viewportHeight = window.innerHeight
+      const spaceBelow = viewportHeight - rect.bottom - gap - margin
+      const spaceAbove = rect.top - gap - margin
+      const openUp = spaceBelow < height && spaceAbove > spaceBelow
+      setMenuUp(openUp)
+      setMenuStyle({
+        left: rect.left / zoom,
+        width: rect.width / zoom,
+        maxHeight: Math.min(height, openUp ? spaceAbove : spaceBelow) / zoom,
+        ...(openUp
+          ? { top: 'auto', bottom: (viewportHeight - rect.top + gap) / zoom }
+          : { top: (rect.bottom + gap) / zoom }),
+      })
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [effectiveOpen, ids.length])
 
   useEffect(() => {
     if (!effectiveOpen) return
@@ -99,7 +138,7 @@ export function ModelSelect({
   }
 
   return (
-    <div className={`vsd${effectiveOpen ? ' vsd--open' : ''}`} ref={rootRef}>
+    <div className={`vsd${effectiveOpen ? ' vsd--open' : ''}${menuUp ? ' vsd--up' : ''}`} ref={rootRef}>
       <button
         ref={btnRef}
         type="button"
@@ -129,7 +168,7 @@ export function ModelSelect({
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
-      <div className="vsd__menu" role="listbox" ref={menuRef}>
+      <div className="vsd__menu" role="listbox" ref={menuRef} style={menuStyle}>
         {ids.map((id) => (
           <button
             key={id}
@@ -412,6 +451,7 @@ export function OverviewView({
   return (
     <section className="screen" aria-labelledby="h-overview">
       <PageHeader id="h-overview" icon="#i-home" title="Overview" />
+      <StaleNotice state={providers.state} />
       <DaemonHero status={daemon} unreachable={daemonUnreachable} providers={providers} />
       <ContextWindowRows providers={providers} />
       {visionSidecarVisible ? <VisionSidecarRows providers={providers} /> : null}

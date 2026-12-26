@@ -75,8 +75,7 @@ describe('update machine', () => {
     expect(model.downloadedVersion).toBe('1.2.0')
     expect(model.availableVersion).toBe('1.2.0')
     expect(model.progress).toBeNull()
-    expect(effects).toEqual(['begin-check', 'schedule-check:5000', 'quit-for-install'])
-    expect(model.progress === null ? 100 : model.progress).toBe(100)
+    expect(effects).toEqual(['begin-check', 'quit-for-install'])
   })
 
   it('download progress is clamped to 0..100', () => {
@@ -100,9 +99,11 @@ describe('update machine', () => {
     expect(failed.effects).toEqual(['begin-check', 'schedule-check:5000'])
     const retried = apply(failed.model, { type: 'check-request' })
     expect(retried.model.state).toBe('checking')
+    expect(retried.model.error).toBeNull()
+    expect(retried.model.errorStage).toBeNull()
   })
 
-  it('a staged download survives later check failures', () => {
+  it('preserves the staged version through manual and scheduled checks and late results', () => {
     const downloaded = apply(
       initialModel('1.0.0'),
       { type: 'check-request' },
@@ -110,22 +111,26 @@ describe('update machine', () => {
       { type: 'download-started' },
       { type: 'download-complete', version: '1.2.0' },
     )
-    const { model } = apply(downloaded.model, { type: 'check-request' }, { type: 'check-failure', error: 'offline' })
-    expect(model.state).toBe('downloaded')
-    expect(model.downloadedVersion).toBe('1.2.0')
-    expect(model.error).toBeNull()
+    expect(downloaded.effects).toEqual(['begin-check'])
+    const { model, effects } = apply(downloaded.model,
+      { type: 'check-request' }, { type: 'check-due' },
+      { type: 'update-available', version: '1.3.0' }, { type: 'download-failure', error: 'offline' },
+      { type: 'check-failure', error: 'offline' }, { type: 'no-update' },
+    )
+    expect(effects).toEqual([])
+    expect(model).toEqual(downloaded.model)
   })
 
-  it('no-update after a staged download keeps the downloaded version visible', () => {
+  it('discards a staged version when the user deliberately changes channel', () => {
     const downloaded = apply(
       initialModel('1.0.0'),
       { type: 'check-request' },
       { type: 'update-available', version: '1.2.0' },
       { type: 'download-complete', version: '1.2.0' },
     )
-    const { model } = apply(downloaded.model, { type: 'check-request' }, { type: 'no-update' })
-    expect(model.state).toBe('downloaded')
-    expect(model.availableVersion).toBe('1.2.0')
+    const { model, effects } = apply(downloaded.model, { type: 'channel-changed' })
+    expect(effects).toEqual(['begin-check'])
+    expect(model).toMatchObject({ state: 'checking', downloadedVersion: null, availableVersion: null, progress: null })
   })
 
   it('download-failure lands in error(download) and schedules a poll', () => {
@@ -146,7 +151,7 @@ describe('update machine', () => {
     expect(effects).toEqual([])
   })
 
-  it('install-failure returns to error(install) with the download still staged for retry', () => {
+  it('keeps the staged version after an install failure without permitting a replacement download', () => {
     const installing = apply(
       initialModel('1.0.0'),
       { type: 'check-request' },
@@ -154,11 +159,14 @@ describe('update machine', () => {
       { type: 'download-complete', version: '1.2.0' },
       { type: 'install-request' },
     )
-    const { model } = apply(installing.model, { type: 'install-failure', error: 'quit failed' })
+    const { model, effects } = apply(installing.model,
+      { type: 'install-failure', error: 'quit failed' }, { type: 'check-request' }, { type: 'check-due' },
+    )
     expect(model.state).toBe('error')
     expect(model.errorStage).toBe('install')
     expect(model.downloadedVersion).toBe('1.2.0')
-    expect(statusOf(model).canRetry).toBe(true)
+    expect(statusOf(model).canRetry).toBe(false)
+    expect(effects).toEqual([])
   })
 
   it('events out of phase are ignored, never destructive', () => {
