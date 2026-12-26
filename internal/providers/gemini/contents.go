@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
@@ -210,62 +211,36 @@ func (b *contentsBuilder) callSignature(call canon.FunctionCall) string {
 	return ""
 }
 
+// functionCalls encodes a model turn that starts with a call, together with
+// the results of its calls, and returns the number of items it took. Text and
+// thoughts may stand between the calls, and user messages before the results;
+// the wire wants the results of the whole turn right behind it.
 func (b *contentsBuilder) functionCalls(items []canon.Item) (int, error) {
-	var calls []canon.FunctionCall
-	for _, item := range items {
-		call, ok := item.(canon.FunctionCall)
-		if !ok {
-			break
+	run, turn := 0, 0
+	var wireCalls []wireCall
+	for ; run < len(items) && isModelItem(items[run]); run++ {
+		if call, ok := items[run].(canon.FunctionCall); ok {
+			wireCalls = append(wireCalls, wireCall{name: string(call.Name), id: string(call.CallID)})
+			turn = run + 1
 		}
-		calls = append(calls, call)
 	}
-	n := len(calls)
-	sig := b.pendingSig
-	b.pendingSig = ""
-	parts := make([]Part, 0, len(calls))
-	wireCalls := make([]wireCall, 0, len(calls))
-	signed := false
-	for i, call := range calls {
-		if call.Name == "" {
-			return 0, b.invalid("tool call name is empty")
-		}
-		name := string(call.Name)
-		part := Part{FunctionCall: &FunctionCall{
-			Name: name,
-			Args: json.RawMessage(call.Arguments),
-			ID:   string(call.CallID),
-		}}
-		callSig := b.callSignature(call)
-		if callSig == "" && (b.opts.SignEveryCall || i == 0) {
-			callSig = sig
-		}
-		if callSig == "" && b.opts.SignEveryCall {
-			callSig = SignatureSentinel
-		}
-		part.ThoughtSignature = callSig
-		signed = signed || callSig != ""
-		parts = append(parts, part)
-		wireCalls = append(wireCalls, wireCall{name: name, id: string(call.CallID)})
+	answers := items[run : run+answersEnd(items[run:], wireCalls)]
+	if len(answers) > 0 {
+		turn = run
 	}
-	// Google checks the first function call of each model turn.
-	if !signed {
-		parts[0].ThoughtSignature = SignatureSentinel
+	if err := b.modelTurn(items[:turn]); err != nil {
+		return 0, err
 	}
-	b.contents = append(b.contents, Content{Role: "model", Parts: parts})
 
 	var responseParts []Part
-	consumed := 0
-	outputs := make([]canon.FunctionOutput, 0, len(items)-n)
-	for _, item := range items[n:] {
-		out, ok := item.(canon.FunctionOutput)
-		if !ok {
-			break
-		}
-		outputs = append(outputs, out)
-		consumed++
-	}
+	var messages []canon.Message
 	matched := make(map[string]bool, len(wireCalls))
-	for _, out := range outputs {
+	for _, item := range answers {
+		if msg, ok := item.(canon.Message); ok {
+			messages = append(messages, msg)
+			continue
+		}
+		out := item.(canon.FunctionOutput)
 		wire := popCall(wireCalls, matched, string(out.CallID))
 		result, err := b.outputResultText(out)
 		if err != nil {
@@ -296,7 +271,99 @@ func (b *contentsBuilder) functionCalls(items []canon.Item) (int, error) {
 		responseParts = append(responseParts, Part{FunctionResponse: response})
 	}
 	b.contents = append(b.contents, Content{Role: "user", Parts: responseParts})
-	return n + consumed, nil
+	for _, msg := range messages {
+		c, err := b.messageContent(msg)
+		if err != nil {
+			return 0, err
+		}
+		b.contents = append(b.contents, *c)
+	}
+	return turn + len(answers), nil
+}
+
+// modelTurn encodes calls and the text and thoughts between them as one model
+// content. The first item is a call.
+func (b *contentsBuilder) modelTurn(items []canon.Item) error {
+	at := len(b.contents)
+	b.contents = append(b.contents, Content{Role: "model"})
+	sig := b.pendingSig
+	b.pendingSig = ""
+	first, signed := true, false
+	for _, item := range items {
+		switch item := item.(type) {
+		case canon.Message:
+			c, err := b.messageContent(item)
+			if err != nil {
+				return err
+			}
+			if c != nil {
+				b.contents[at].Parts = append(b.contents[at].Parts, c.Parts...)
+			}
+		case canon.ReasoningItem:
+			b.reasoning(item)
+			if b.pendingSig != "" {
+				sig, first = b.pendingSig, true
+				b.pendingSig = ""
+			}
+		case canon.FunctionCall:
+			if item.Name == "" {
+				return b.invalid("tool call name is empty")
+			}
+			callSig := b.callSignature(item)
+			if callSig == "" && (b.opts.SignEveryCall || first) {
+				callSig = sig
+			}
+			if callSig == "" && b.opts.SignEveryCall {
+				callSig = SignatureSentinel
+			}
+			first = false
+			signed = signed || callSig != ""
+			b.contents[at].Parts = append(b.contents[at].Parts, Part{
+				FunctionCall: &FunctionCall{
+					Name: string(item.Name),
+					Args: json.RawMessage(item.Arguments),
+					ID:   string(item.CallID),
+				},
+				ThoughtSignature: callSig,
+			})
+		}
+	}
+	// Google checks the first function call of each model turn.
+	if !signed {
+		b.contents[at].Parts[0].ThoughtSignature = SignatureSentinel
+	}
+	return nil
+}
+
+func isModelItem(item canon.Item) bool {
+	switch item := item.(type) {
+	case canon.FunctionCall, canon.ReasoningItem:
+		return true
+	case canon.Message:
+		return item.Role == canon.RoleAssistant
+	}
+	return false
+}
+
+// answersEnd returns the length of the prefix of items that ends with the last
+// result of calls before the next model turn.
+func answersEnd(items []canon.Item, calls []wireCall) int {
+	end := 0
+	for i, item := range items {
+		if isModelItem(item) {
+			break
+		}
+		switch item := item.(type) {
+		case canon.FunctionOutput:
+			if slices.ContainsFunc(calls, func(call wireCall) bool { return call.id == string(item.CallID) }) {
+				end = i + 1
+			}
+		case canon.Message:
+		default:
+			return end
+		}
+	}
+	return end
 }
 
 func popCall(calls []wireCall, matched map[string]bool, callID string) *wireCall {
