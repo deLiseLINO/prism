@@ -8,6 +8,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/config"
+	"github.com/deLiseLINO/prism/internal/providers/callid"
 	"github.com/deLiseLINO/prism/internal/providers/gemini"
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
@@ -35,7 +36,7 @@ var contentsOptions = gemini.ContentsOptions{Wire: "antigravity", SignatureStore
 
 func BuildEnvelope(req canon.Request, project, requestID, sessionID string, selection ModelSelection) ([]byte, error) {
 	claude := isClaudeModel(string(req.Model))
-	system, contents, err := gemini.BuildContents(req.Instructions, req.Input, contentsOptions)
+	system, contents, err := gemini.BuildContents(req.Instructions, callid.ForModel(req.Model, req.Input), contentsOptions)
 	if err != nil {
 		return nil, err
 	}
