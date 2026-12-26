@@ -78,6 +78,9 @@ type openTool struct {
 	name       string
 	args       strings.Builder
 	started    bool
+	// echoed is set when an id-less delta repeats the name of a complete call
+	// and carries no arguments.
+	echoed bool
 }
 
 type streamer struct {
@@ -296,47 +299,56 @@ func (s *streamer) toolFor(call map[string]any) *openTool {
 			}
 		}
 	}
-	if hasIndex {
-		for i := len(s.tools) - 1; i >= 0; i-- {
-			open := s.tools[i]
-			if open.hasIndex && open.index == index {
-				if id != "" && open.upstreamID != "" && open.upstreamID != id {
-					return nil
-				}
-				if id == "" && announcesNewCall(open, call) {
-					return nil
-				}
-				return open
-			}
-		}
+	open := s.lastTool(index, hasIndex)
+	if open == nil {
 		return nil
 	}
-	if id != "" && len(s.tools) > 0 {
-		open := s.tools[len(s.tools)-1]
-		if !open.started && open.upstreamID == "" {
-			return open
-		}
-	}
-	if id == "" && len(s.tools) > 0 {
-		open := s.tools[len(s.tools)-1]
+	if id == "" {
 		if announcesNewCall(open, call) {
 			return nil
 		}
 		return open
 	}
+	if hasIndex && (open.upstreamID == "" || open.upstreamID == id) || !hasIndex && !open.started && open.upstreamID == "" {
+		return open
+	}
+	return nil
+}
+
+// lastTool returns the most recent call, or the most recent one at an index.
+func (s *streamer) lastTool(index int, hasIndex bool) *openTool {
+	for i := len(s.tools) - 1; i >= 0; i-- {
+		if open := s.tools[i]; !hasIndex || open.hasIndex && open.index == index {
+			return open
+		}
+	}
 	return nil
 }
 
 // announcesNewCall reports whether an id-less delta starts another call: it
-// names a function while the open call already has one and is either named
-// differently or already holds a complete argument document.
+// names a different function, or it brings arguments under the same name while
+// the open call already holds a complete argument document. Some upstreams
+// repeat the name in every chunk and close with one that has no arguments;
+// that chunk alone starts nothing. When arguments do follow it, it was the
+// head of another call.
 func announcesNewCall(open *openTool, call map[string]any) bool {
 	fn, _ := call["function"].(map[string]any)
 	name, _ := fn["name"].(string)
-	if name == "" || open.name == "" {
+	args, _ := fn["arguments"].(string)
+	if open.name == "" || name == "" && !open.echoed {
 		return false
 	}
-	return name != open.name || json.Valid([]byte(open.args.String()))
+	if name != "" && name != open.name {
+		return true
+	}
+	if !json.Valid([]byte(open.args.String())) {
+		return false
+	}
+	if strings.TrimSpace(args) == "" {
+		open.echoed = true
+		return false
+	}
+	return true
 }
 
 // deltaCarriesOutput reports whether a delta holds text, thinking text or tool
@@ -407,10 +419,11 @@ func (s *streamer) handleToolCallDelta(call map[string]any) error {
 	}
 	open := s.toolFor(call)
 	if open == nil {
-		open = &openTool{canonID: canon.ItemID(fmt.Sprintf("chat-tool-%d", len(s.tools))), upstreamID: id, callID: id, name: name}
-		if index, ok := streamIndex(call["index"]); ok {
-			open.index, open.hasIndex = index, true
+		index, hasIndex := streamIndex(call["index"])
+		if last := s.lastTool(index, hasIndex); id == "" && name == "" && last != nil {
+			name = last.name
 		}
+		open = &openTool{canonID: canon.ItemID(fmt.Sprintf("chat-tool-%d", len(s.tools))), upstreamID: id, callID: id, name: name, index: index, hasIndex: hasIndex}
 		s.tools = append(s.tools, open)
 	} else if open.started && (id != "" && id != open.callID || name != "" && name != open.name) {
 		return s.protocolError("upstream tool changed published identity")
