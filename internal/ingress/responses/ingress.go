@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/compaction"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/ingress/openaicache"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
@@ -770,9 +771,14 @@ func (g *Ingress) inputFrom(root map[string]any, req *canon.Request) error {
 			if err != nil {
 				return err
 			}
-			if item != nil {
-				req.Input = append(req.Input, item)
+			if item == nil {
+				continue
 			}
+			if compaction.Requested(req.Input) {
+				// Only a request at the very end is still open.
+				req.Input = req.Input[:len(req.Input)-1]
+			}
+			req.Input = append(req.Input, item)
 		}
 		return nil
 	default:
@@ -901,9 +907,12 @@ func (g *Ingress) itemFrom(m map[string]any, i int) (canon.Item, error) {
 		if enc == "" {
 			return nil, nil
 		}
+		if summary, ok := compaction.Decode(enc); ok {
+			return canon.Message{Role: canon.RoleUser, Content: []canon.Content{canon.TextContent{Text: compaction.Replay(summary)}}}, nil
+		}
 		return canon.CompactionMarker{ID: itemID(m["id"]), Kind: canon.CompactionExplicit, Type: typ, State: canon.OpaqueRef{Store: canon.StoreWire, Key: enc}}, nil
 	case "compaction_trigger":
-		return nil, nil
+		return canon.CompactionMarker{Kind: canon.CompactionAuto, Type: typ}, nil
 	case "additional_tools":
 		g.warnOf(WarnExoticItem, path+" additional_tools")
 		return nil, nil

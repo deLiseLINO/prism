@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/compaction"
 	"github.com/deLiseLINO/prism/internal/egress"
 	egresschat "github.com/deLiseLINO/prism/internal/egress/chat"
 	egressmessages "github.com/deLiseLINO/prism/internal/egress/messages"
@@ -123,7 +124,8 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, proto protocol) {
 	}
 	cfg := s.cfg.Get().Config
 	facts.RequestID = execution.RequestID(newRequestID())
-	if sidecar, ok := s.visionSidecar(cfg.VisionSidecar, req); ok {
+	compacting := compaction.Requested(req.Input)
+	if sidecar, ok := s.visionSidecar(cfg.VisionSidecar, req); ok && !compacting {
 		req = sidecar.describeImages(r.Context(), req)
 	}
 	// Chat Completions and Responses clients expect OpenAI's prompt caching;
@@ -139,7 +141,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, proto protocol) {
 	if err := sink.Begin(); err != nil {
 		return
 	}
-	res := s.router.Turn(r.Context(), req, facts, sink.Lifecycle(), p)
+	router := s.router
+	if compacting {
+		router = routing.NewRouter(s.pool, compactionTurnRunners{s.registry}, s.planner, s.group, s.rlog)
+	}
+	res := router.Turn(r.Context(), req, facts, sink.Lifecycle(), p)
 	if !req.Stream {
 		if res.RetryAfter > 0 {
 			seconds := res.RetryAfter / time.Second

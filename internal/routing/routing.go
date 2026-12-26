@@ -9,6 +9,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/compaction"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
@@ -181,7 +182,8 @@ func (r *router) turn(ctx context.Context, req canon.Request, f execution.Facts,
 		if !ok {
 			return resolve(fail(canon.Failure{Reason: canon.FailAccountUnavailable, Message: fmt.Sprintf("routing: no runner registered for provider %q", target.Provider)}))
 		}
-		if canon.HasImage(req) && !target.ImageInput {
+		// A compaction leaves out the images a target cannot take.
+		if canon.HasImage(req) && !target.ImageInput && !compaction.Requested(req.Input) {
 			if ti+1 < len(plan.Targets) {
 				continue
 			}

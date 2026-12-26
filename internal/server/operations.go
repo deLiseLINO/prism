@@ -18,6 +18,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/catalog"
+	"github.com/deLiseLINO/prism/internal/compaction"
 	"github.com/deLiseLINO/prism/internal/config"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/provider"
@@ -645,8 +646,6 @@ Include:
 
 Be concise, structured, and focused on helping the next LLM seamlessly continue the work.`
 
-const summaryPrefix = "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:"
-
 // compactRetainedCharBudget mirrors codex-rs COMPACT_USER_MESSAGE_MAX_TOKENS
 // of 20k tokens at ~4 chars/token.
 const compactRetainedCharBudget = 20_000 * 4
@@ -687,12 +686,8 @@ func (s *Server) handleCompact(w http.ResponseWriter, r *http.Request) {
 	facts.RequestID = execution.RequestID(newRequestID())
 	start := s.clock.Now()
 	sink := &summarySink{}
-	turnReq := req
+	turnReq := summaryRequest(req)
 	turnReq.Stream = false
-	turnReq.Tools = nil
-	turnReq.ToolChoice = nil
-	turnReq.Text = canon.TextOutput{}
-	turnReq.Input = compactionTurnInput(req.Input)
 	router := routing.NewRouter(s.pool, operationRunners{registry: s.registry, input: req.Input, output: &sink.output}, s.planner, s.group, s.rlog)
 	res := router.Turn(r.Context(), turnReq, facts, notStartedLifecycle{}, sink)
 	s.recordUsage(usageClientLabel(r), facts, req, protocolResponses, res, start)
@@ -804,10 +799,23 @@ func (r compactionRunner) Run(ctx context.Context, req provider.RunRequest, sink
 	return sink.Emit(finished)
 }
 
+func summaryRequest(req canon.Request) canon.Request {
+	req.Input = compactionTurnInput(req.Input)
+	req.Tools = nil
+	req.ToolChoice = nil
+	req.Sampling.ParallelToolCalls = nil
+	req.Text = canon.TextOutput{}
+	return req
+}
+
 // compactionTurnInput prepares the summarizer turn's input: images become a
 // text marker (a summary needs no pixels and text-only gateways reject
-// them) and the compaction prompt lands as the final user message.
+// them) and the compaction prompt lands as the final user message, in place
+// of the client's compaction request.
 func compactionTurnInput(input []canon.Item) []canon.Item {
+	if compaction.Requested(input) {
+		input = input[:len(input)-1]
+	}
 	return append(withoutImages(input), canon.Message{
 		Role:    canon.RoleUser,
 		Content: []canon.Content{canon.TextContent{Text: compactPrompt}},
@@ -912,7 +920,7 @@ func compactOutputItems(input []canon.Item, summary string) []compactOutputMessa
 	if strings.TrimSpace(summary) == "" {
 		summary = "(no summary available)"
 	} else {
-		summary = summaryPrefix + "\n" + summary
+		summary = compaction.Replay(summary)
 	}
 	return append(items, compactUserMessageItem(summary))
 }

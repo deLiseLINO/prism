@@ -334,7 +334,9 @@ const (
 type CompactionKind uint8
 
 const (
+	// CompactionAuto asks for a compaction of the input before it.
 	CompactionAuto CompactionKind = iota + 1
+	// CompactionExplicit stands for history an earlier compaction replaced.
 	CompactionExplicit
 )
 
