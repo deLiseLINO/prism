@@ -591,6 +591,30 @@ func TestCountTokens(t *testing.T) {
 	}
 }
 
+func TestCallIDsOfOtherModelsAreRewrittenForClaudeOnly(t *testing.T) {
+	for _, model := range []canon.ModelID{"claude-opus-5-6", "kimi-k3"} {
+		request := baseRequest()
+		request.Model = model
+		request.Input = append(request.Input,
+			canon.FunctionCall{CallID: "Read:0", Name: "read", Arguments: []byte("{}")},
+			canon.FunctionOutput{CallID: "Read:0", Output: []canon.Content{canon.TextContent{Text: "ok"}}})
+		wire, err := New(Options{}).buildWireRequest(request, &provider.Target{Model: model}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var call, result string
+		for _, message := range wire.Messages {
+			for _, block := range message.Content {
+				call += block.ID
+				result += block.ToolUseID
+			}
+		}
+		if call != result || (call == "Read:0") != (model == "kimi-k3") {
+			t.Errorf("%s: call %q, result %q", model, call, result)
+		}
+	}
+}
+
 const realSignature = "EqoBCkYIBhgCKkCq1v2JQ0m8n3Xr7dUeYt5bLwPzHc9sAoFgKiVjNxTRe4MhDl6uZaWyB0Sp1QfGtCk2OvEnI8rXbJmHdLs3UwYaTq7Ne5Pc9ZhKfVgR0oA=="
 
 func TestEmptyThinkingIsReplayedWithThinkingField(t *testing.T) {

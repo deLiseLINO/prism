@@ -12,6 +12,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/callid"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
@@ -213,7 +214,7 @@ func (r *Runner) render(request canon.Request, target *provider.Target, streamin
 
 func (r *Runner) buildWireRequest(request canon.Request, target *provider.Target, streaming bool) (*wireRequest, error) {
 	outputLimit := target.MaxOutputTokens
-	messages, folded, err := r.messagesFromItems(request.Input)
+	messages, folded, err := r.messagesFromItems(callid.ForModel(request.Model, request.Input))
 	if err != nil {
 		return nil, err
 	}

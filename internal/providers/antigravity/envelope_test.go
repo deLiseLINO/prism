@@ -59,6 +59,39 @@ func TestEnvelopeIgnoresVerbosity(t *testing.T) {
 	}
 }
 
+func TestEnvelopeRewritesForeignCallIDsForClaude(t *testing.T) {
+	for model, rewritten := range map[canon.ModelID]bool{"gemini-3.7-flash": false, "claude-sonnet-4-6": true} {
+		req := baseRequest()
+		req.Model = model
+		req.Input = []canon.Item{
+			textMessage(canon.RoleUser, "Hi"),
+			canon.FunctionCall{CallID: "Read:0", Name: "read", Arguments: []byte("{}")},
+			canon.FunctionOutput{CallID: "Read:0", Output: []canon.Content{canon.TextContent{Text: "ok"}}},
+		}
+		body, err := BuildEnvelope(req, "p", "r", "-1", ModelSelection{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env struct {
+			Request struct {
+				Contents []struct {
+					Parts []struct {
+						FunctionCall, FunctionResponse struct{ ID string }
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatal(err)
+		}
+		contents := env.Request.Contents
+		call, response := contents[1].Parts[0].FunctionCall.ID, contents[2].Parts[0].FunctionResponse.ID
+		if call != response || (call != "Read:0") != rewritten {
+			t.Errorf("%s: call %q, response %q", model, call, response)
+		}
+	}
+}
+
 func TestEnvelopeFieldOrdering(t *testing.T) {
 	req := baseRequest()
 	req.Input = []canon.Item{textMessage(canon.RoleUser, "Hi")}
