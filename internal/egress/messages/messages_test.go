@@ -451,6 +451,57 @@ func TestFailureReasonErrorTypes(t *testing.T) {
 	}
 }
 
+// Providers word a context overflow differently; Messages clients compact the
+// conversation only when the error reads like the one of the Messages API.
+func TestContextOverflowReadsAsPromptTooLong(t *testing.T) {
+	provider := func(status int, message string) *canon.ProviderError {
+		raw, _ := json.Marshal(map[string]any{"message": message, "type": "upstream_error", "code": 400})
+		return &canon.ProviderError{Error: raw, Status: status}
+	}
+	const local = "the prompt is longer than the context length currently available to the model"
+	const native = "prompt is too long: 250000 tokens > 200000 maximum"
+	for _, tt := range []struct {
+		name    string
+		failure canon.Failure
+		typ     string
+		message string
+	}{
+		{"provider wording", canon.Failure{Reason: canon.FailContextLength, Message: local, Provider: provider(400, local)}, "invalid_request_error", "prompt is too long: " + local},
+		{"no provider body", canon.Failure{Reason: canon.FailContextLength, Message: local}, "invalid_request_error", "prompt is too long: " + local},
+		{"native wording", canon.Failure{Reason: canon.FailContextLength, Message: native, Provider: provider(400, native)}, "invalid_request_error", native},
+		{"body size limit", canon.Failure{Reason: canon.FailContextLength, Message: "body too large", Provider: provider(413, "body too large")}, "upstream_error", "body too large"},
+		{"other refusal", canon.Failure{Reason: canon.FailInvalidRequest, Message: "bad tool", Provider: provider(400, "bad tool")}, "upstream_error", "bad tool"},
+	} {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", tt.name, streaming), func(t *testing.T) {
+				var buf bytes.Buffer
+				e := New(&buf, streaming)
+				defer e.Close()
+				if err := e.Begin(ResponseHeader{ID: "m", Model: "x"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.Frame(canon.TurnFailed{Failure: tt.failure}); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.Flush(); err != nil {
+					t.Fatal(err)
+				}
+				var wire map[string]any
+				if streaming {
+					frames := parseFrames(t, buf.String())
+					wire = frames[len(frames)-1].data
+				} else if err := json.Unmarshal(buf.Bytes(), &wire); err != nil {
+					t.Fatal(err)
+				}
+				got := wire["error"].(map[string]any)
+				if got["type"] != tt.typ || got["message"] != tt.message {
+					t.Fatalf("error = %v, want %s %q", got, tt.typ, tt.message)
+				}
+			})
+		}
+	}
+}
+
 func TestUsageZeroDefaultFields(t *testing.T) {
 	out, _ := runStream(t,
 		ResponseHeader{ID: "msg_1", Model: "m"},
