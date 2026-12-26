@@ -9,6 +9,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/providers/gemini"
 )
 
@@ -22,7 +23,7 @@ func decodeFixture(t *testing.T, name string) []canon.Event {
 	err = DecodeStream(strings.NewReader(string(data)+"\n"), func(e canon.Event) error {
 		events = append(events, e)
 		return nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("DecodeStream: %v", err)
 	}
@@ -183,7 +184,7 @@ func TestDecodeStreamOneTerminalInvariant(t *testing.T) {
 func TestDecodeStreamErrorFrame(t *testing.T) {
 	stream := "data: {\"error\":{\"message\":\"upstream boom\"}}\n\n"
 	var events []canon.Event
-	err := DecodeStream(strings.NewReader(stream), func(e canon.Event) error { events = append(events, e); return nil })
+	err := DecodeStream(strings.NewReader(stream), func(e canon.Event) error { events = append(events, e); return nil }, nil)
 	var re provider.RunError
 	if !errors.As(err, &re) || re.Kind != provider.TerminalEmitted {
 		t.Fatalf("DecodeStream: %v", err)
@@ -203,7 +204,7 @@ func TestDecodeStreamMissingWrapper(t *testing.T) {
 	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
 		events = append(events, e)
 		return nil
-	})
+	}, nil)
 	if failed, ok := lastTerminal(events).(canon.TurnFailed); !ok || failed.Failure.Reason != canon.FailUpstreamTransport {
 		t.Fatalf("terminal = %v", lastTerminal(events))
 	}
@@ -226,7 +227,7 @@ func TestDecodeStreamNoTerminalSignal(t *testing.T) {
 	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
 		events = append(events, e)
 		return nil
-	})
+	}, nil)
 	if failed, ok := lastTerminal(events).(canon.TurnFailed); !ok || failed.Failure.Reason != canon.FailUpstreamTransport {
 		t.Fatalf("terminal = %v", lastTerminal(events))
 	}
@@ -258,7 +259,7 @@ func TestDecodeStreamEOFGate(t *testing.T) {
 		if strings.Contains(stream, "STOP") {
 			payload = strings.TrimSuffix(payload, "\n")
 		}
-		err := DecodeStream(strings.NewReader(payload), func(e canon.Event) error { events = append(events, e); return nil })
+		err := DecodeStream(strings.NewReader(payload), func(e canon.Event) error { events = append(events, e); return nil }, nil)
 		var re provider.RunError
 		if !errors.As(err, &re) || re.Kind != provider.TerminalEmitted || re.Class != provider.ClassTransport {
 			t.Fatalf("error = %v", err)
@@ -275,7 +276,7 @@ func TestDecodeStreamMalformedFrame(t *testing.T) {
 	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
 		events = append(events, e)
 		return nil
-	})
+	}, nil)
 	if countTerminals(events) != 1 {
 		t.Fatalf("expected one terminal, got %d", countTerminals(events))
 	}
@@ -292,7 +293,7 @@ func TestDecodeStreamTruncatedToolTurn(t *testing.T) {
 	_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
 		events = append(events, e)
 		return nil
-	})
+	}, nil)
 	failed, ok := events[len(events)-1].(canon.TurnFailed)
 	if !ok {
 		t.Fatalf("truncated tool turn must fail closed, got %T", events[len(events)-1])
@@ -325,7 +326,7 @@ func TestDecodeStreamFinishReasonMapping(t *testing.T) {
 		_ = DecodeStream(strings.NewReader(stream), func(e canon.Event) error {
 			events = append(events, e)
 			return nil
-		})
+		}, nil)
 		finished := events[len(events)-1].(canon.TurnFinished)
 		if finished.Status.Kind() != tc.want {
 			t.Errorf("%s: kind = %v", tc.reason, finished.Status.Kind())
@@ -336,5 +337,64 @@ func TestDecodeStreamFinishReasonMapping(t *testing.T) {
 				t.Errorf("%s: incomplete reason = %v", tc.reason, reason)
 			}
 		}
+	}
+}
+
+func TestCustomToolTravelsAsFunction(t *testing.T) {
+	const patch = "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch"
+	tools := []canon.Tool{canon.CustomToolDef{Name: "apply_patch", Description: "edit files", Grammar: &canon.ToolGrammar{Syntax: "lark", Definition: "start: begin_patch"}}}
+	for model, schemaField := range map[string]string{"gemini-3-pro": "parametersJsonSchema", "claude-sonnet-4-6": "parameters"} {
+		raw, err := BuildEnvelope(canon.Request{
+			Model: canon.ModelID(model),
+			Tools: tools,
+			Input: []canon.Item{
+				canon.Message{Role: canon.RoleUser, Content: []canon.Content{canon.TextContent{Text: "go"}}},
+				canon.CustomToolCall{CallID: "c1", Name: "apply_patch", Input: patch},
+				canon.CustomToolOutput{CallID: "c1", Output: "Done!"},
+			},
+		}, "p", "r", "s", ModelSelection{})
+		if err != nil {
+			t.Fatalf("%s: %v", model, err)
+		}
+		var env struct {
+			Request struct {
+				Contents []gemini.Content
+				Tools    []struct{ FunctionDeclarations []map[string]any }
+			}
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatal(err)
+		}
+		declared := env.Request.Tools[0].FunctionDeclarations[0]
+		schema, _ := declared[schemaField].(map[string]any)
+		description, _ := declared["description"].(string)
+		if properties, _ := schema["properties"].(map[string]any); properties["input"] == nil || !strings.Contains(description, "start: begin_patch") {
+			t.Fatalf("%s: declaration = %v", model, declared)
+		}
+		var args struct{ Input string }
+		if err := json.Unmarshal(env.Request.Contents[1].Parts[0].FunctionCall.Args, &args); err != nil || args.Input != patch {
+			t.Fatalf("%s: replayed call = %+v, %v", model, args, err)
+		}
+		if got := env.Request.Contents[2].Parts[0].FunctionResponse.Response.Result; got != "Done!" {
+			t.Fatalf("%s: replayed result = %q", model, got)
+		}
+	}
+
+	frame, _ := json.Marshal(map[string]any{"response": map[string]any{
+		"candidates": []any{map[string]any{
+			"content":      map[string]any{"parts": []any{map[string]any{"functionCall": map[string]any{"name": "apply_patch", "id": "c1", "args": map[string]any{"input": patch}}}}},
+			"finishReason": "STOP",
+		}},
+		"usageMetadata": map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 1},
+	}})
+	var call canon.CustomToolCall
+	err := DecodeStream(strings.NewReader("data: "+string(frame)+"\n\n"), func(e canon.Event) error {
+		if f, ok := e.(canon.ItemFinished); ok {
+			call, _ = f.Item.(canon.CustomToolCall)
+		}
+		return nil
+	}, freeform.NamesOf(tools))
+	if err != nil || call.Input != patch || call.CallID != "c1" {
+		t.Fatalf("call = %+v, %v", call, err)
 	}
 }

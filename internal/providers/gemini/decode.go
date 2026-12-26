@@ -11,6 +11,7 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
 )
 
@@ -28,6 +29,9 @@ type DecodeOptions struct {
 	// NewCallID names a call the upstream sent without an id; seq is the
 	// item's sequence number in the response. Nil uses "call-<seq>".
 	NewCallID func(seq int) canon.CallID
+	// Custom names the declared custom tools: calls to them come back as
+	// custom tool calls.
+	Custom freeform.Names
 }
 
 type streamFrame struct {
@@ -420,13 +424,15 @@ func (d *streamDecoder) wholeCall(fc *frameFunctionCall, sig string) error {
 		return d.fail(canon.FailToolArgsMalformed, "functionCall args must be an object")
 	}
 	call := canon.FunctionCall{ID: id, CallID: callID, Name: canon.ToolName(fc.Name), Arguments: args, State: state}
-	if err := d.emit(canon.ItemStarted{Item: call}); err != nil {
+	if err := d.callStarted(call); err != nil {
 		return err
 	}
-	if err := d.emit(canon.ToolArgumentsDelta{ItemID: id, Bytes: args}); err != nil {
-		return err
+	if !d.opts.Custom.Has(call.Name) {
+		if err := d.emit(canon.ToolArgumentsDelta{ItemID: id, Bytes: args}); err != nil {
+			return err
+		}
 	}
-	return d.emit(canon.ItemFinished{Item: call})
+	return d.callFinished(call)
 }
 
 func (d *streamDecoder) startCall(fc *frameFunctionCall, sig string) error {
@@ -435,7 +441,7 @@ func (d *streamDecoder) startCall(fc *frameFunctionCall, sig string) error {
 		return err
 	}
 	d.call = &openCall{id: id, callID: callID, name: canon.ToolName(fc.Name), state: state, args: NewArgsWriter()}
-	if err := d.emit(canon.ItemStarted{Item: canon.FunctionCall{ID: id, CallID: callID, Name: d.call.name, State: state}}); err != nil {
+	if err := d.callStarted(canon.FunctionCall{ID: id, CallID: callID, Name: d.call.name, State: state}); err != nil {
 		return err
 	}
 	return d.callDelta(d.call.args.take())
@@ -446,6 +452,10 @@ func (d *streamDecoder) callDelta(text []byte) error {
 		return nil
 	}
 	d.call.text = append(d.call.text, text...)
+	if d.opts.Custom.Has(d.call.name) {
+		// The raw input is known only once its JSON wrapper is complete.
+		return nil
+	}
 	return d.emit(canon.ToolArgumentsDelta{ItemID: d.call.id, Bytes: text})
 }
 
@@ -459,9 +469,29 @@ func (d *streamDecoder) closeCall() error {
 	if json.Unmarshal(call.text, &object) != nil || object == nil {
 		return d.fail(canon.FailToolArgsMalformed, "streamed functionCall args are not a JSON object")
 	}
-	return d.emit(canon.ItemFinished{Item: canon.FunctionCall{
+	return d.callFinished(canon.FunctionCall{
 		ID: call.id, CallID: call.callID, Name: call.name, Arguments: call.text, State: call.state,
-	}})
+	})
+}
+
+func (d *streamDecoder) callStarted(call canon.FunctionCall) error {
+	if d.opts.Custom.Has(call.Name) {
+		return d.emit(canon.ItemStarted{Item: canon.CustomToolCall{ID: call.ID, CallID: call.CallID, Name: call.Name, State: call.State}})
+	}
+	return d.emit(canon.ItemStarted{Item: call})
+}
+
+func (d *streamDecoder) callFinished(call canon.FunctionCall) error {
+	if !d.opts.Custom.Has(call.Name) {
+		return d.emit(canon.ItemFinished{Item: call})
+	}
+	input := freeform.Input(string(call.Arguments), call.Name)
+	if input != "" {
+		if err := d.emit(canon.CustomToolInputDelta{ItemID: call.ID, Text: input}); err != nil {
+			return err
+		}
+	}
+	return d.emit(canon.ItemFinished{Item: canon.CustomToolCall{ID: call.ID, CallID: call.CallID, Name: call.Name, Input: input, State: call.State}})
 }
 
 func (d *streamDecoder) finish() error {

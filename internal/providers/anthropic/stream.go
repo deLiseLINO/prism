@@ -11,13 +11,13 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/provider"
+	"github.com/deLiseLINO/prism/internal/providers/freeform"
 	"github.com/deLiseLINO/prism/internal/providers/usagewire"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
 	"github.com/deLiseLINO/prism/internal/wirejson"
@@ -98,7 +98,7 @@ type openBlock struct {
 
 type streamState struct {
 	sink   provider.Sink
-	custom customTools
+	custom freeform.Names
 	store  *stateStore
 	log    *slog.Logger
 	msgID  string
@@ -173,7 +173,7 @@ func (u *wireUsage) canonUsage() canon.Usage {
 	return out
 }
 
-func (r *Runner) stream(body io.Reader, sink provider.Sink, custom customTools) error {
+func (r *Runner) stream(body io.Reader, sink provider.Sink, custom freeform.Names) error {
 	state := &streamState{
 		custom: custom,
 		sink:   sink,
@@ -364,7 +364,7 @@ func (s *streamState) contentBlockStart(payload map[string]any) error {
 		open.callID = canon.CallID(id)
 		open.name = canon.ToolName(name)
 		s.blocks[key] = open
-		if s.custom.has(open.name) {
+		if s.custom.Has(open.name) {
 			open.custom = true
 			return s.emit(canon.ItemStarted{Item: canon.CustomToolCall{ID: open.itemID, CallID: open.callID, Name: open.name}})
 		}
@@ -523,84 +523,8 @@ func (s *streamState) finishBlock(open *openBlock) error {
 	}
 }
 
-var (
-	freeformFallbackKeys = map[canon.ToolName][]string{
-		"exec":        {"code", "script", "js", "javascript", "command", "cmd", "content"},
-		"apply_patch": {"patch", "content"},
-	}
-	outerCodeFence       = regexp.MustCompile("(?s)^```[^\\r\\n]*\\r?\\n(.*?)\\r?\\n```$")
-	patchEnvelope        = regexp.MustCompile(`(?s)^(\*\*\* Begin Patch(?: \*\*\*)?)(\r?\n)(.*)(\r?\n)(\*\*\* End Patch(?: \*\*\*)?)(\r?\n)?$`)
-	patchOperationLine   = regexp.MustCompile(`(?m)^\*\*\* (?:Add|Update|Delete) File: [^\r\n]+$`)
-	freeformFenceTargets = map[canon.ToolName]struct{}{"exec": {}, "apply_patch": {}}
-)
-
-func stripOuterCodeFence(text string, tool canon.ToolName) string {
-	if _, ok := freeformFenceTargets[tool]; !ok {
-		return text
-	}
-	if m := outerCodeFence.FindStringSubmatch(strings.TrimSpace(text)); m != nil {
-		return m[1]
-	}
-	return text
-}
-
-func normalizePatchDelimiters(text string) string {
-	m := patchEnvelope.FindStringSubmatch(text)
-	if m == nil || !patchOperationLine.MatchString(m[3]) {
-		return text
-	}
-	if m[1] == "*** Begin Patch" && m[5] == "*** End Patch" {
-		return text
-	}
-	return "*** Begin Patch" + m[2] + m[3] + m[4] + "*** End Patch" + m[6]
-}
-
-func singleStringAlternate(fields map[string]json.RawMessage, tool canon.ToolName) (string, bool) {
-	var found string
-	count := 0
-	for _, key := range freeformFallbackKeys[tool] {
-		raw, ok := fields[key]
-		if !ok {
-			continue
-		}
-		var value string
-		if json.Unmarshal(raw, &value) != nil {
-			continue
-		}
-		found = value
-		count++
-	}
-	return found, count == 1
-}
-
-func unwrapFreeformInput(buffered string, tool canon.ToolName) string {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(buffered), &fields) != nil || fields == nil {
-		return stripOuterCodeFence(buffered, tool)
-	}
-	if raw, ok := fields["input"]; ok {
-		var value string
-		if json.Unmarshal(raw, &value) != nil {
-			return buffered
-		}
-		return stripOuterCodeFence(value, tool)
-	}
-	if value, ok := singleStringAlternate(fields, tool); ok {
-		return stripOuterCodeFence(value, tool)
-	}
-	return stripOuterCodeFence(buffered, tool)
-}
-
-func unwrapCustomInput(buffered string, tool canon.ToolName) string {
-	input := unwrapFreeformInput(buffered, tool)
-	if tool == "apply_patch" {
-		return normalizePatchDelimiters(input)
-	}
-	return input
-}
-
 func (s *streamState) finishCustomCall(open *openBlock) error {
-	input := unwrapCustomInput(open.args.String(), open.name)
+	input := freeform.Input(open.args.String(), open.name)
 	if input != "" {
 		if err := s.emit(canon.CustomToolInputDelta{ItemID: open.itemID, Text: input}); err != nil {
 			return err
