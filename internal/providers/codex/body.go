@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/compaction"
 	"github.com/deLiseLINO/prism/internal/wirejson"
 )
 
@@ -318,6 +319,10 @@ func inputFrom(items []canon.Item) (inputItems, error) {
 		case canon.LocalShellOutput:
 			out.items = append(out.items, wireItem{Type: "local_shell_output", ID: string(m.ID), CallID: string(m.CallID), Output: shellOutputWire(m)})
 		case canon.CompactionMarker:
+			if compaction.IsRequest(m) {
+				out.items = append(out.items, wireItem{Type: "compaction_trigger"})
+				continue
+			}
 			if m.State.Store != canon.StoreWire || m.State.Key == "" {
 				return inputItems{}, errors.New("codex: compaction replay requires opaque wire state")
 			}

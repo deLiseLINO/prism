@@ -255,6 +255,9 @@ func (d *Decoder) outputItem(raw json.RawMessage, added bool, assigned *int) err
 }
 
 func (d *Decoder) finishItem(item canon.Item) error {
+	if c, ok := item.(canon.CompactionMarker); ok && c.State.Key == "" {
+		return d.protocolError(errors.New("compaction item lacks opaque state"))
+	}
 	if r, ok := item.(canon.ReasoningItem); ok && !r.State.IsEmpty() {
 		if err := d.itemEvent(r.ID, canon.ItemStateAvailable{ItemID: r.ID, State: r.State}); err != nil {
 			return err
@@ -647,6 +650,8 @@ func outputItemID(item canon.Item) canon.ItemID {
 		return v.ID
 	case canon.LocalShellCall:
 		return v.ID
+	case canon.CompactionMarker:
+		return v.ID
 	}
 	return ""
 }
@@ -742,6 +747,8 @@ func decodeItem(raw json.RawMessage) (canon.Item, error) {
 		return canon.CustomToolCall{ID: canon.ItemID(v.ID), CallID: canon.CallID(v.CallID), Name: canon.ToolName(v.Name), Input: v.Input}, nil
 	case "local_shell_call":
 		return canon.LocalShellCall{ID: canon.ItemID(v.ID), CallID: canon.CallID(v.CallID), Command: strings.Join(v.Action.Command, " ")}, nil
+	case "compaction":
+		return canon.CompactionMarker{ID: canon.ItemID(v.ID), Kind: canon.CompactionExplicit, Type: v.Type, State: canon.OpaqueRef{Store: canon.StoreWire, Key: v.Encrypted}}, nil
 	default:
 		return nil, nil
 	}

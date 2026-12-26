@@ -707,6 +707,8 @@ func itemIdentity(item canon.Item) (canon.ItemID, string, error) {
 		return t.ID, "custom_tool_call", nil
 	case canon.LocalShellCall:
 		return t.ID, "local_shell_call", nil
+	case canon.CompactionMarker:
+		return t.ID, "compaction", nil
 	default:
 		return "", "", fmt.Errorf("egress/responses: unsupported output item %T", item)
 	}
@@ -763,6 +765,10 @@ func (e *Egress) openItemWire(item canon.Item, kind, wireID, status string) (map
 		wire["id"] = wireID
 		wire["call_id"] = t.CallID
 		wire["action"] = map[string]any{"type": "exec", "command": []string{t.Command}}
+	case canon.CompactionMarker:
+		delete(wire, "status")
+		wire["id"] = wireID
+		wire["encrypted_content"] = t.State.Key
 	default:
 		return nil, fmt.Errorf("egress/responses: unsupported output item %T", item)
 	}
