@@ -97,12 +97,15 @@ type openBlock struct {
 }
 
 type streamState struct {
-	sink        provider.Sink
-	custom      customTools
-	store       *stateStore
-	log         *slog.Logger
-	msgID       string
-	blocks      map[string]*openBlock
+	sink   provider.Sink
+	custom customTools
+	store  *stateStore
+	log    *slog.Logger
+	msgID  string
+	blocks map[string]*openBlock
+	// unsettled is a closed call without complete JSON arguments. Only the stop
+	// reason tells a call that was cut from a malformed one.
+	unsettled   *openBlock
 	usage       wireUsage
 	stopSeen    bool
 	stopValue   string
@@ -326,6 +329,10 @@ func (s *streamState) contentBlockStart(payload map[string]any) error {
 	if block == nil {
 		return s.protocolFailure(errors.New("anthropic: content_block_start missing block"))
 	}
+	// Only the last block can be cut, so a call before this one was not.
+	if err := s.settleCall(); err != nil {
+		return err
+	}
 	key := s.blockKey(payload)
 	if key == "" || s.blocks[key] != nil {
 		return s.protocolFailure(errors.New("anthropic: missing or duplicate block index"))
@@ -424,6 +431,42 @@ func (s *streamState) contentBlockStop(payload map[string]any) error {
 		return nil
 	}
 	delete(s.blocks, s.blockKey(payload))
+	if err := s.settleCall(); err != nil {
+		return err
+	}
+	if open.kind == "tool_use" && !json.Valid([]byte(open.args.String())) {
+		s.unsettled = open
+		return nil
+	}
+	return s.finishBlock(open)
+}
+
+func (s *streamState) settleCall() error {
+	open := s.unsettled
+	if open == nil {
+		return nil
+	}
+	s.unsettled = nil
+	return s.finishBlock(open)
+}
+
+// closeCutTurn ends a turn the upstream stopped in the middle of a block. A cut
+// call stays unfinished, so no client runs half of it.
+func (s *streamState) closeCutTurn() error {
+	s.unsettled = nil
+	open := s.blocks
+	s.blocks = nil
+	for _, block := range open {
+		if block.kind == "thinking" {
+			if err := s.finishBlock(block); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *streamState) finishBlock(open *openBlock) error {
 	switch open.kind {
 	case "text":
 		return s.emit(canon.ItemFinished{Item: canon.Message{
@@ -617,11 +660,19 @@ func (s *streamState) messageStop() error {
 	if s.terminal {
 		return errors.New("anthropic: duplicate message_stop")
 	}
+	status := s.mapStopReason(s.stopValue)
+	settle := s.settleCall
+	if status.Kind() == canon.StatusIncomplete {
+		settle = s.closeCutTurn
+	}
+	if err := settle(); err != nil {
+		return err
+	}
 	s.terminal = true
 	if len(s.blocks) != 0 {
 		return s.protocolFailure(errors.New("anthropic: message_stop with unfinished content blocks"))
 	}
-	if err := s.emit(canon.TurnFinished{Status: s.mapStopReason(s.stopValue), Usage: s.usage.canonUsage(), StopDetails: s.stopDetails}); err != nil {
+	if err := s.emit(canon.TurnFinished{Status: status, Usage: s.usage.canonUsage(), StopDetails: s.stopDetails}); err != nil {
 		return err
 	}
 	return errTerminalDone
