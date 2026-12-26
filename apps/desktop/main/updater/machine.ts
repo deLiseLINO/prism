@@ -4,7 +4,7 @@ export type UpdateEvent =
   | { type: 'disable' }
   | { type: 'check-request' }
   | { type: 'check-due' }
-  | { type: 'check-started' }
+  | { type: 'channel-changed' }
   | { type: 'update-available'; version: string }
   | { type: 'no-update' }
   | { type: 'check-failure'; error: string }
@@ -66,7 +66,7 @@ export function statusOf(model: UpdaterModel): UpdaterStatus {
     progress: model.progress,
     error: model.error,
     errorStage: model.errorStage,
-    canRetry: model.state === 'error',
+    canRetry: model.state === 'error' && model.downloadedVersion === null,
     lastCheckedAt: model.lastCheckedAt,
   }
 }
@@ -81,15 +81,25 @@ export function step(
 ): { model: UpdaterModel; effect: UpdateEffect } {
   switch (event.type) {
     case 'disable':
-      return { model: { ...model, state: 'disabled' }, effect: NO_EFFECT }
+      return { model: { ...initialModel(model.currentVersion), state: 'disabled' }, effect: NO_EFFECT }
     case 'check-request':
     case 'check-due': {
-      if (!canCheck(model.state)) return { model, effect: NO_EFFECT }
-      return { model: { ...model, state: 'checking', progress: null }, effect: { kind: 'begin-check' } }
+      // Checking for another version can delete the staged file, even if the
+      // next download fails. Only a change of channel may discard it.
+      if (model.downloadedVersion !== null || (model.state !== 'idle' && model.state !== 'up-to-date' && model.state !== 'error')) {
+        return { model, effect: NO_EFFECT }
+      }
+      return {
+        model: { ...initialModel(model.currentVersion), state: 'checking', lastCheckedAt: model.lastCheckedAt },
+        effect: { kind: 'begin-check' },
+      }
     }
-    case 'check-started': {
-      if (model.state !== 'checking') return { model, effect: NO_EFFECT }
-      return { model: { ...model, error: null, errorStage: null }, effect: NO_EFFECT }
+    case 'channel-changed': {
+      if (model.state === 'disabled' || model.state === 'installing') return { model, effect: NO_EFFECT }
+      return {
+        model: { ...initialModel(model.currentVersion), state: 'checking' },
+        effect: { kind: 'begin-check' },
+      }
     }
     case 'update-available': {
       if (model.state !== 'checking') return { model, effect: NO_EFFECT }
@@ -98,8 +108,6 @@ export function step(
           ...model,
           state: 'available',
           availableVersion: event.version,
-          error: null,
-          errorStage: null,
           lastCheckedAt: now(),
         },
         effect: NO_EFFECT,
@@ -107,28 +115,13 @@ export function step(
     }
     case 'no-update': {
       if (model.state !== 'checking') return { model, effect: NO_EFFECT }
-      const keep = model.downloadedVersion !== null
       return {
-        model: {
-          ...model,
-          state: keep ? 'downloaded' : 'up-to-date',
-          availableVersion: keep ? model.downloadedVersion : null,
-          progress: keep ? 100 : null,
-          error: null,
-          errorStage: null,
-          lastCheckedAt: now(),
-        },
+        model: { ...model, state: 'up-to-date', lastCheckedAt: now() },
         effect: { kind: 'schedule-check', delayMs: policy.pollIntervalMs },
       }
     }
     case 'check-failure': {
       if (model.state !== 'checking') return { model, effect: NO_EFFECT }
-      if (model.downloadedVersion !== null) {
-        return {
-          model: { ...model, state: 'downloaded', progress: 100, lastCheckedAt: now() },
-          effect: { kind: 'schedule-check', delayMs: policy.pollIntervalMs },
-        }
-      }
       return {
         model: {
           ...model,
@@ -141,7 +134,7 @@ export function step(
       }
     }
     case 'download-started': {
-      if (model.state !== 'available' && model.state !== 'downloading') return { model, effect: NO_EFFECT }
+      if (model.state !== 'available') return { model, effect: NO_EFFECT }
       return { model: { ...model, state: 'downloading', progress: 0 }, effect: NO_EFFECT }
     }
     case 'download-progress': {
@@ -150,15 +143,15 @@ export function step(
     }
     case 'download-complete': {
       if (model.state !== 'downloading' && model.state !== 'available') return { model, effect: NO_EFFECT }
+      if (event.version !== model.availableVersion) return { model, effect: NO_EFFECT }
       return {
         model: {
           ...model,
           state: 'downloaded',
           downloadedVersion: event.version,
-          availableVersion: event.version,
           progress: 100,
         },
-        effect: { kind: 'schedule-check', delayMs: policy.pollIntervalMs },
+        effect: NO_EFFECT,
       }
     }
     case 'download-failure': {
@@ -191,10 +184,6 @@ export function step(
       }
     }
   }
-}
-
-function canCheck(state: UpdaterState): boolean {
-  return state === 'idle' || state === 'up-to-date' || state === 'error' || state === 'downloaded'
 }
 
 function clampPercent(percent: number): number {

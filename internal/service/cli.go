@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +10,10 @@ import (
 	"os/signal"
 	"syscall"
 )
+
+// ExitPortInUse is the exit code of start and restart when another program
+// holds the listen address. The desktop app tells it apart from other failures.
+const ExitPortInUse = 3
 
 const usage = `Usage: prism service <start|stop|restart|status> [flags]
 
@@ -19,6 +24,8 @@ const usage = `Usage: prism service <start|stop|restart|status> [flags]
 
 Flags for start and restart are forwarded to the daemon:
   --listen, --config, --credential-store, --webui, --management-token
+
+start and restart exit 3 when another program holds the listen address.
 `
 
 var forwardedFlags = []string{"listen", "config", "credential-store", "webui", "management-token"}
@@ -101,5 +108,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 func fail(stderr io.Writer, err error) int {
 	fmt.Fprintf(stderr, "prism: %v\n", err)
+	if errors.Is(err, ErrPortInUse) {
+		return ExitPortInUse
+	}
 	return 1
 }

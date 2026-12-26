@@ -27,7 +27,6 @@ func Sanitize(s string) string {
 	return strings.Trim(b.String(), "-")
 }
 
-
 func ClaudeAlias(provider, model string) (string, error) {
 	p, m := Sanitize(provider), Sanitize(model)
 	if p == "" || m == "" {

@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ModelSettingsModal, type ModelSettingsDraft } from '../renderer/src/components/ModelSettingsModal'
+import type { ModelSettingsView } from '@prism/contracts'
+import { ModelSettingsModal, draftToSettings, type ModelSettingsDraft } from '../renderer/src/components/ModelSettingsModal'
 
 vi.mock('../renderer/src/bridge', () => ({ bridge: {} }))
 
@@ -45,7 +46,12 @@ describe('model settings modal', () => {
     return btn
   }
 
-  function render(onSave: (d: ModelSettingsDraft) => void, takenNames: readonly string[] = []): void {
+  function render(
+    onSave: (d: ModelSettingsDraft) => void,
+    takenNames: readonly string[] = [],
+    initial?: ModelSettingsView,
+    imageDefault?: boolean,
+  ): void {
     act(() => {
       root.render(
         <ModelSettingsModal
@@ -59,7 +65,8 @@ describe('model settings modal', () => {
           fallbackCost={{ input: 3, output: 9, cacheRead: 0, cacheWrite: 0 }}
           costSource="catalog"
           takenNames={takenNames}
-          initial={undefined}
+          initial={initial}
+          imageDefault={imageDefault}
           busy={false}
           onCancel={() => undefined}
           onSave={onSave}
@@ -123,5 +130,28 @@ describe('model settings modal', () => {
     expect(saveButton().disabled).toBe(true)
     setValue(field('Model alias'), 'a:b')
     expect(saveButton().disabled).toBe(false)
+  })
+
+  it('resets every saved override and saves none of them', () => {
+    const onSave = vi.fn()
+    render(onSave, [], {
+      alias: 'neon',
+      contextWindow: 200000,
+      maxOutput: 4096,
+      cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+      imageInput: false,
+      reasoningEfforts: ['low'],
+      wire: 'responses',
+    }, true)
+    const reset = [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Reset to defaults')
+    expect(reset?.disabled).toBe(false)
+    act(() => reset?.click())
+    expect(reset?.disabled).toBe(true)
+    expect(field('Model alias').value).toBe('')
+    expect(field('Custom context window').value).toBe('')
+    const image = [...document.body.querySelectorAll('label.toggle')].find((l) => l.textContent === 'Image input')
+    expect(image?.querySelector('input')?.checked).toBe(true)
+    act(() => saveButton().click())
+    expect(draftToSettings(onSave.mock.calls[0]?.[0] as ModelSettingsDraft, 'chat')).toEqual({})
   })
 })

@@ -224,6 +224,35 @@ describe('ModelSelect', () => {
     expect(options).toHaveLength(3)
     expect(options.every((option) => option.getAttribute('aria-selected') === 'false')).toBe(true)
   })
+
+  it('positions the menu fixed above the card and flips upward near the bottom of the window', () => {
+    renderSelect({ ids: IDS, selected: 'google/gemini-3-flash' })
+    const btn = container?.querySelector<HTMLButtonElement>('.vsd__btn')
+    expect(btn).not.toBeNull()
+    vi.spyOn(container!.querySelector('.vsd__menu')!, 'scrollHeight', 'get').mockReturnValue(120)
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 400 })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 600 })
+    vi.spyOn(btn!, 'getBoundingClientRect').mockReturnValue({
+      top: 350,
+      bottom: 382,
+      left: 280,
+      right: 560,
+      width: 280,
+      height: 32,
+      x: 280,
+      y: 350,
+      toJSON: () => ({}),
+    })
+    act(() => {
+      btn?.click()
+    })
+    const rootEl = container?.querySelector('.vsd')
+    const menu = container?.querySelector<HTMLElement>('.vsd__menu')
+    expect(rootEl?.className).toContain('vsd--open')
+    expect(rootEl?.className).toContain('vsd--up')
+    expect(menu?.style.bottom).toBe('56px')
+    expect(menu?.style.width).toBe('280px')
+  })
 })
 
 describe('eligibleSidecarModels', () => {

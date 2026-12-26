@@ -89,8 +89,8 @@ type Document struct {
 	// breakpoints to Chat Completions and Responses requests bound for an
 	// Anthropic target.
 	AutoPromptCache *bool `json:"autoPromptCache,omitempty"`
-	// Experimental holds the app's experimental flags that are on. They
-	// belong to this machine and stay out of host sync.
+	// Experimental holds the app's experimental flags someone has switched,
+	// on or off. They belong to this machine and stay out of host sync.
 	Experimental map[string]bool `json:"experimental,omitempty"`
 	// ProviderRenames is the append-only rename ledger; see ProviderRename.
 	ProviderRenames []ProviderRename `json:"providerRenames,omitempty"`
@@ -430,13 +430,22 @@ func (d Document) ResolveWire(providerID, model string) Wire {
 }
 
 func (d Document) imageResolution(providerID, model string) (bool, string) {
-	if p, ok := d.Providers[providerID]; ok {
-		if s, ok := p.ModelSettings[model]; ok && s.ImageInput != nil {
-			return *s.ImageInput, "manual"
-		}
-		if facts, ok := p.Discovered[model]; ok && facts.Image != nil {
-			return *facts.Image, "listing"
-		}
+	if s, ok := d.Providers[providerID].ModelSettings[model]; ok && s.ImageInput != nil {
+		return *s.ImageInput, "manual"
+	}
+	return d.imageFallback(providerID, model)
+}
+
+// ResolveImageFallback is the image input without the manual override: what
+// the model returns to when the override is cleared.
+func (d Document) ResolveImageFallback(providerID, model string) bool {
+	on, _ := d.imageFallback(providerID, model)
+	return on
+}
+
+func (d Document) imageFallback(providerID, model string) (bool, string) {
+	if facts, ok := d.Providers[providerID].Discovered[model]; ok && facts.Image != nil {
+		return *facts.Image, "listing"
 	}
 	if img := d.catalogFacts(model).Image; img != nil && *img {
 		return true, "catalog"

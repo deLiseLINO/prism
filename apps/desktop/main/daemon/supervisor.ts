@@ -20,6 +20,10 @@ export interface SupervisorOptions {
 
 const HEALTH_MISS_LIMIT = 3
 const LOG_TAIL_LIMIT = 16_000
+const PORT_RECHECK_MS = 3_000
+// Exit code of `prism service start` when another program holds the port
+// (ExitPortInUse in internal/service/cli.go).
+const PORT_IN_USE_EXIT = 3
 
 type Phase =
   | { readonly kind: 'idle' }
@@ -28,13 +32,14 @@ type Phase =
   | { readonly kind: 'backoff'; readonly attempt: number }
   | { readonly kind: 'stopping'; readonly attempt: number }
   | { readonly kind: 'stopped' }
-  | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'failed'; readonly reason: string; readonly portInUse?: true }
   | { readonly kind: 'quitting' }
 
 type Launch =
   | { readonly kind: 'url'; readonly url: string }
   | { readonly kind: 'retry'; readonly detail: string }
   | { readonly kind: 'fatal'; readonly reason: string }
+  | { readonly kind: 'port-in-use'; readonly reason: string }
 
 export class DaemonSupervisor {
   private phase: Phase = { kind: 'idle' }
@@ -65,6 +70,7 @@ export class DaemonSupervisor {
       startedAt: this.startedAt,
       lastExit: this.lastExit,
       lastError: phase.kind === 'failed' ? phase.reason : null,
+      blockedPort: phase.kind === 'failed' && phase.portInUse === true ? this.options.port : null,
     }
   }
 
@@ -85,14 +91,15 @@ export class DaemonSupervisor {
 
   async stop(): Promise<DaemonStatus> {
     if (this.phase.kind === 'quitting') return this.status
-    this.halt()
-    await this.pending
+    const epoch = this.halt()
     this.phase = { kind: 'stopping', attempt: 0 }
     this.emit()
+    await this.pending
+    if (epoch !== this.epoch) return this.status
     const stopped = this.runService(['stop'])
     this.pending = stopped
     const result = await stopped
-    if (this.phase.kind !== 'stopping') return this.status
+    if (epoch !== this.epoch) return this.status
     this.phase = result.code === 0 ? { kind: 'stopped' } : { kind: 'failed', reason: failureText('service stop', result) }
     this.emit()
     return this.status
@@ -121,15 +128,14 @@ export class DaemonSupervisor {
     const phase = this.phase
     if (phase.kind === 'quitting') throw new Error('prism: daemon supervisor is quitting')
     if (command === 'start' && (phase.kind === 'starting' || phase.kind === 'ready')) return this.status
-    this.halt()
+    const epoch = this.halt()
     await this.pending
-    if (this.phase.kind === 'quitting') return this.status
-    await this.launch(1, command)
+    if (epoch !== this.epoch) return this.status
+    await this.launch(epoch, 1, command)
     return this.status
   }
 
-  private halt(): void {
-    this.epoch++
+  private halt(): number {
     if (this.backoffTimer !== null) {
       clearTimeout(this.backoffTimer)
       this.backoffTimer = null
@@ -138,13 +144,18 @@ export class DaemonSupervisor {
       clearTimeout(this.pollTimer)
       this.pollTimer = null
     }
+    return ++this.epoch
   }
 
-  private async launch(attempt: number, command: 'start' | 'restart'): Promise<void> {
-    const epoch = this.epoch
+  private async launch(epoch: number, attempt: number, command: 'start' | 'restart'): Promise<void> {
     this.phase = { kind: 'starting', attempt }
     this.startedAt = new Date().toISOString()
     this.emit()
+    await this.tryStart(epoch, attempt, command)
+  }
+
+  private async tryStart(epoch: number, attempt: number, command: 'start' | 'restart'): Promise<void> {
+    if (epoch !== this.epoch) return
     const launching = this.requestDaemon(command)
     this.pending = launching
     const outcome = await launching
@@ -154,11 +165,21 @@ export class DaemonSupervisor {
         this.reportedUrl = outcome.url
         this.phase = { kind: 'ready', attempt }
         this.readyAt = Date.now()
-        this.emit()
         this.schedulePoll(epoch, 0)
+        this.emit()
         return
       case 'retry':
         this.handleLoss(attempt, outcome.detail)
+        return
+      case 'port-in-use':
+        this.backoffTimer = setTimeout(() => {
+          this.backoffTimer = null
+          void this.tryStart(epoch, 1, 'start')
+        }, PORT_RECHECK_MS)
+        if (this.phase.kind !== 'failed' || !this.phase.portInUse) {
+          this.phase = { kind: 'failed', reason: outcome.reason, portInUse: true }
+          this.emit()
+        }
         return
       case 'fatal':
         this.phase = { kind: 'failed', reason: outcome.reason }
@@ -179,7 +200,8 @@ export class DaemonSupervisor {
     }
     const url = (result.stdout.split('\n', 1)[0] ?? '').trim()
     if (result.code === 0 && url !== '') return { kind: 'url', url }
-    return { kind: 'retry', detail: failureText(`service ${command}`, result) }
+    const detail = failureText(`service ${command}`, result)
+    return result.code === PORT_IN_USE_EXIT ? { kind: 'port-in-use', reason: detail } : { kind: 'retry', detail }
   }
 
   private async runService(args: readonly string[]): Promise<CliResult> {
@@ -217,16 +239,18 @@ export class DaemonSupervisor {
       return
     }
     this.phase = { kind: 'backoff', attempt }
-    this.emit()
+    const epoch = this.epoch
     const delay = Math.min(this.options.restartBaseMs * 2 ** attempt, this.options.restartMaxMs)
     this.backoffTimer = setTimeout(() => {
       this.backoffTimer = null
-      void this.launch(attempt + 1, 'start')
+      void this.launch(epoch, attempt + 1, 'start')
     }, delay)
+    this.emit()
   }
 
   private appendLog(text: string): void {
-    if (text === '') return
+    // Waiting for a busy port repeats the same line every few seconds.
+    if (text === '' || this.log.endsWith(text)) return
     this.log = (this.log + text).slice(-LOG_TAIL_LIMIT)
   }
 

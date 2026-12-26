@@ -1,9 +1,8 @@
 import { EXPERIMENTAL_FLAGS, useExperimentalFlags } from '../experimental'
-import { bridge } from '../bridge'
 import { PageHeader, Section } from '../components/Patterns'
 
 export function ExperimentalView(): JSX.Element {
-  const { flags, setFlag } = useExperimentalFlags()
+  const { flags, loaded, saving, setFlag } = useExperimentalFlags()
 
   return (
     <section className="screen" aria-labelledby="h-experimental">
@@ -15,11 +14,8 @@ export function ExperimentalView(): JSX.Element {
               <input
                 type="checkbox"
                 checked={flags[flag]}
-                onChange={(event) => {
-                  const on = event.target.checked
-                  setFlag(flag, on)
-                  if (flag === 'rcChannel') void bridge.updater.setRcChannel(on)
-                }}
+                disabled={!loaded || saving}
+                onChange={(event) => setFlag(flag, event.target.checked)}
               />
               <span className="toggle__track" aria-hidden="true">
                 <span className="toggle__thumb" />

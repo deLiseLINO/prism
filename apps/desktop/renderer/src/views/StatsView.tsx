@@ -1,11 +1,11 @@
-import { useEffect, useState, type CSSProperties } from 'react'
-import type { StatsModelView, StatsRange } from '@prism/contracts'
-import { AsyncBoundary, Empty } from '../components/Ui'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import type { StatsModelView, StatsRange, StatsResponseView } from '@prism/contracts'
+import { AsyncBoundary, Empty, StaleNotice } from '../components/Ui'
 import { Metric, PageHeader, Section } from '../components/Patterns'
 import { loadAcross, MachineFailures, MachineLegend, MachineMenu, scopeKey, StackBar, useMachineScope } from '../components/MachineScope'
 import { useAsync, type AsyncState } from '../useAsync'
 import { api } from '../api'
-import { mergeStats, scopeCount, type Machine, type MergedModel, type MergedProvider, type MergedStats } from '../machines'
+import { MachineLoader, mergeStats, scopeCount, type Machine, type MergedModel, type MergedProvider, type MergedStats } from '../machines'
 
 export const STATS_RANGES: readonly {
   readonly value: StatsRange
@@ -154,8 +154,9 @@ function StatsPanel({
 export function StatsView(): JSX.Element {
   const [range, setRange] = useState<StatsRange>(storedRange)
   const machineScope = useMachineScope()
+  const loader = useMemo(() => new MachineLoader<StatsResponseView>((host) => api.stats(range, host)), [range])
   const stats = useAsync<MergedStats>(
-    () => loadAcross({ state: machineScope, load: (host) => api.stats(range, host), merge: mergeStats }),
+    () => loadAcross({ state: machineScope, loader, merge: mergeStats }),
     [range, scopeKey(machineScope)],
   )
 
@@ -174,21 +175,27 @@ export function StatsView(): JSX.Element {
   const stack = machineScope.kind === 'scoped' && machineScope.scope.kind === 'all' ? machineScope.machines : null
 
   useEffect(() => {
-    const refresh = (): void => stats.refresh()
-    const timer = window.setInterval(
+    const refresh = (): void => {
+      if (!loader.busy) stats.refresh()
+    }
+    let timer = window.setInterval(
       refresh,
       document.hidden ? AUTO_REFRESH_BACKGROUND_MS : AUTO_REFRESH_ACTIVE_MS,
     )
     const onVisibility = (): void => {
       window.clearInterval(timer)
-      refresh()
+      timer = window.setInterval(
+        refresh,
+        document.hidden ? AUTO_REFRESH_BACKGROUND_MS : AUTO_REFRESH_ACTIVE_MS,
+      )
+      if (!document.hidden) refresh()
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [stats])
+  }, [stats.refresh, loader])
 
   const maxTotal = Math.max(
     0,
@@ -228,6 +235,7 @@ export function StatsView(): JSX.Element {
           </>
         }
       />
+      <StaleNotice state={stats.state} />
       {value !== null ? <MachineFailures failures={value.failures} machines={machines} /> : null}
       {stats.state.kind === 'error' ? (
         <div className="state--error" role="alert">
