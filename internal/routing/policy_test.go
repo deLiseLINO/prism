@@ -1,6 +1,8 @@
 package routing
 
 import (
+	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,5 +75,44 @@ func TestAcquireCarriesSelectedAccount(t *testing.T) {
 	}
 	if pool.calls[0].Policy != want {
 		t.Fatalf("acquire policy = %+v, want %+v", pool.calls[0].Policy, want)
+	}
+}
+
+func TestRefusedKeyIsTriedLast(t *testing.T) {
+	pool := account.New()
+	for _, id := range []account.ProviderID{"a", "b"} {
+		pool.Register(account.Account{ID: account.AccountID(id + ":default"), Provider: id, StaticKey: true, State: account.Active, CredGen: 1, Version: 1})
+	}
+	var order []account.ProviderID
+	down := map[account.ProviderID]bool{"a": true}
+	runner := func(id account.ProviderID) provider.Runner {
+		return runnerFunc(func(r provider.RunRequest, sink provider.Sink) error {
+			order = append(order, id)
+			if down[id] {
+				return provider.RunError{Kind: provider.TerminalOmitted, Class: provider.ClassUnauthorized}
+			}
+			return successRunner(canon.Usage{})(r, sink)
+		})
+	}
+	planner := fakePlanner{"gpt-5.2": Plan{Targets: []provider.Target{testTarget("a"), testTarget("b")}}}
+	router := NewRouter(pool, fakeRunners{"a": runner("a"), "b": runner("b")}, planner, "default", testJournal(t))
+	turn := func(want ...account.ProviderID) {
+		t.Helper()
+		order = nil
+		router.Turn(context.Background(), canon.Request{Model: "gpt-5.2"}, testFacts(), fakeLifecycle{}, &recordingSink{})
+		if !slices.Equal(order, want) {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	}
+	turn("a", "b")
+	turn("b")
+	down["b"], down["a"] = true, false
+	turn("b", "a")
+	turn("a")
+
+	targets := []provider.Target{testTarget("a"), testTarget("b")}
+	refused := account.Snapshot{Accounts: []account.Account{{Provider: "a", RefusedUntil: time.Unix(100, 0)}}}
+	if got := refusedLast(targets, refused, time.Unix(100, 0)); got[0].Provider != "a" {
+		t.Fatalf("an expired refusal still moves its target: %v", got)
 	}
 }

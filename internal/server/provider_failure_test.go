@@ -65,6 +65,37 @@ func TestProviderAuthRefusalSurvivesBlockedRetry(t *testing.T) {
 	}
 }
 
+func TestRefusedAPIKeyIsAskedAgain(t *testing.T) {
+	calls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"Invalid credential"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer upstream.Close()
+	runner := customchat.New(func(context.Context, provider.Target, account.Lease) (string, error) { return "mock", nil }, customchat.Options{Client: upstream.Client()})
+	plan := routing.Plan{Targets: []provider.Target{{Provider: "p1", Model: "mock", Wire: provider.WireChat, BaseURL: upstream.URL}}}
+	h := newTestServer(t, nil, map[canon.ModelID]routing.Plan{"edge/mock": plan}, func(reg *provider.Registry) {
+		if err := reg.Register("p1", runner); err != nil {
+			t.Fatal(err)
+		}
+	})
+	key := activeAccount("a1", "p1")
+	key.StaticKey = true
+	h.pool.(interface{ Register(account.Account) }).Register(key)
+	for i, want := range []int{http.StatusUnauthorized, http.StatusOK} {
+		rec := postJSON(t, h, "/v1/chat/completions", `{"model":"edge/mock","messages":[{"role":"user","content":"hi"}]}`)
+		if rec.Code != want {
+			t.Fatalf("request %d: HTTP %d %s, want %d", i+1, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
 func TestProviderFailureSurvivesUnavailableFallback(t *testing.T) {
 	for _, status := range []int{402, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

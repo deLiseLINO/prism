@@ -259,33 +259,6 @@ func TestCredentialPublicationPausedRestartAndPendingFence(t *testing.T) {
 	}
 }
 
-func TestCustomReplacementRecoversOnlyChangedRejectedCredential(t *testing.T) {
-	env, mgr, mgmt, _ := credentialRuntime(t, "http://127.0.0.1:9")
-	ctx := context.Background()
-	lease, err := env.pool.Acquire(ctx, account.AcquireRequest{Provider: "edge"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := env.pool.Record(ctx, lease, account.AuthRejected{}); err != nil {
-		t.Fatal(err)
-	}
-	before := env.pool.Snapshot().Accounts[0]
-	if out := credentialPut(mgmt, mgr.Get().Generation, "old-key"); out.Code != http.StatusOK {
-		t.Fatalf("same key=%d %s", out.Code, out.Body.String())
-	}
-	a := env.pool.Snapshot().Accounts[0]
-	if a.State != account.NeedsReauth || a.CredGen != before.CredGen || a.Version != before.Version {
-		t.Fatalf("unchanged rejected key recovered: %+v", a)
-	}
-	if out := credentialPut(mgmt, mgr.Get().Generation, "new-key"); out.Code != http.StatusOK {
-		t.Fatalf("new key=%d %s", out.Code, out.Body.String())
-	}
-	lease, err = env.pool.Acquire(ctx, account.AcquireRequest{Provider: "edge"})
-	if err != nil || lease.CredGen != 2 {
-		t.Fatalf("replacement remains parked: %+v err=%v", lease, err)
-	}
-}
-
 func TestManagementCannotPublishUncommittedCredentialReference(t *testing.T) {
 	env, mgr, mgmt, _ := credentialRuntime(t, "http://127.0.0.1:9")
 	before := mgr.Get()
