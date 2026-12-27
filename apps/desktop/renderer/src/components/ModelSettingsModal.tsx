@@ -151,18 +151,23 @@ function rowToggle(event: MouseEvent<HTMLDivElement>, apply: () => void): void {
   apply()
 }
 
-function InputSwitch({ label, checked, onChange, title }: {
-  readonly label: string
-  readonly checked: boolean
-  readonly onChange: (checked: boolean) => void
+const INPUT_ICONS = {
+  Image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9" r="1.5" /><path d="m4 18 5-5 3 3 4-5 5 5" /></>,
+  Audio: <path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4" />,
+  Video: <><rect x="2.5" y="5.5" width="13" height="13" rx="2.5" /><path d="m15.5 10 6-3.5v11l-6-3.5" /></>,
+}
+
+function InputButton({ kind, on, onChange, title }: {
+  readonly kind: keyof typeof INPUT_ICONS
+  readonly on: boolean
+  readonly onChange: (on: boolean) => void
   readonly title?: string
 }): JSX.Element {
   return (
-    <label className="toggle toggle--icon-only msm-input" title={title}>
-      <span className="msm-input__name">{label}</span>
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
-      <span className="toggle__track" aria-hidden="true" />
-    </label>
+    <button type="button" className="msm-input" aria-pressed={on} title={title} onClick={() => onChange(!on)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">{INPUT_ICONS[kind]}</svg>
+      {kind}
+    </button>
   )
 }
 
@@ -312,51 +317,6 @@ export function ModelSettingsModal({
         </>
       }
     >
-          <DialogSection label="Name">
-            <div className="msm-ctx msm-ctx--over">
-              <div className="msm-custom">
-                <span className="msm-custom-k">Alias</span>
-                <input
-                  className="text-input text-input--mono msm-alias"
-                  value={draft.alias}
-                  onChange={(event) => setDraft((d) => ({ ...d, alias: event.target.value }))}
-                  placeholder={model}
-                  aria-label="Model alias"
-                  aria-invalid={aliasError !== null}
-                  spellCheck={false}
-                />
-              </div>
-              <p className="msm-note">
-                {aliasError ?? (draft.alias.trim() === ''
-                  ? 'Clients see the provider id. Set a shorter name to publish instead.'
-                  : <>Clients see <b className="num">{providerId}/{draft.alias.trim()}</b>; requests still go upstream as <b className="num">{model}</b>.</>)}
-              </p>
-            </div>
-          </DialogSection>
-          <DialogSection label="Input">
-            <div className="msm-inputs" role="group" aria-label="Input">
-              <InputSwitch
-                label="Image"
-                checked={draft.imageInput}
-                onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
-              />
-              {carriesMedia(wire) ? (
-                <>
-                  <InputSwitch
-                    label="Audio"
-                    checked={draft.audioInput}
-                    onChange={(audioInput) => setDraft((d) => ({ ...d, audioTouched: true, audioInput }))}
-                  />
-                  <InputSwitch
-                    label="Video"
-                    checked={videoOn}
-                    onChange={(videoInput) => setDraft((d) => ({ ...d, videoTouched: true, videoInput }))}
-                    title={wire === 'responses' ? 'Needs a provider that supports the video_read tool' : undefined}
-                  />
-                </>
-              ) : null}
-            </div>
-          </DialogSection>
           <DialogSection label="Context window">
             <div className={'msm-ctx' + (ctxOver ? ' msm-ctx--over' : '')}>
               <div
@@ -435,46 +395,6 @@ export function ModelSettingsModal({
               ) : null}
             </div>
           </DialogSection>
-          <DialogSection label="Pricing" meta={<span className="msm-k">USD / 1M tokens</span>}>
-            <div className={'msm-ctx' + (costOver ? ' msm-ctx--over' : '')}>
-              <div
-                className="msm-override msm-row--click"
-                onClick={(event) => rowToggle(event, () => setCostOverride(!costOver))}
-              >
-                <span>
-                  <span className="msm-row-name">Override pricing</span>
-                </span>
-                <span className="msm-row-right">
-                  <Toggle checked={costOver} onChange={setCostOverride} label="Override pricing" visuallyHidden />
-                </span>
-              </div>
-              <div className="msm-prices">
-                {COST_LEGS.map((leg) => (
-                  <label className="msm-price" key={leg.key}>
-                    <span className="msm-custom-k">{leg.label}</span>
-                    <input
-                      className="text-input text-input--num"
-                      value={costOver ? prices[leg.key] : ''}
-                      onChange={(event) => onPriceInput(leg.key, event.target.value)}
-                      inputMode="decimal"
-                      placeholder={fallbackCost === undefined ? '0' : String(fallbackCost[leg.key])}
-                      aria-label={`${leg.label} price`}
-                      disabled={!costOver}
-                      aria-invalid={costOver && priceProblem(prices[leg.key]) !== null}
-                    />
-                  </label>
-                ))}
-              </div>
-              {priceErrors.length > 0 ? (
-                <p className="msm-note msm-error" role="alert">
-                  {priceErrors.map((leg) => leg.label).join(', ')}: {priceProblem(prices[priceErrors[0]!.key])}
-                </p>
-              ) : null}
-              {!costOver ? (
-                <p className="msm-note">{fallbackCost === undefined ? 'No price known' : `${costSource} price shown as placeholders`}</p>
-              ) : null}
-            </div>
-          </DialogSection>
           <DialogSection label="Reasoning">
             <div className={'msm-rea' + (draft.effortsOverride ? ' msm-rea--over' : '')}>
               <div
@@ -520,6 +440,91 @@ export function ModelSettingsModal({
                   </button>
                 ))}
               </div>
+            </div>
+          </DialogSection>
+          <DialogSection label="Input">
+            <div className="msm-inputs" role="group" aria-label="Input">
+              <InputButton
+                kind="Image"
+                on={draft.imageInput}
+                onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
+              />
+              {carriesMedia(wire) ? (
+                <>
+                  <InputButton
+                    kind="Audio"
+                    on={draft.audioInput}
+                    onChange={(audioInput) => setDraft((d) => ({ ...d, audioTouched: true, audioInput }))}
+                  />
+                  <InputButton
+                    kind="Video"
+                    on={videoOn}
+                    onChange={(videoInput) => setDraft((d) => ({ ...d, videoTouched: true, videoInput }))}
+                    title={wire === 'responses' ? 'Needs a provider that supports the video_read tool' : undefined}
+                  />
+                </>
+              ) : null}
+            </div>
+          </DialogSection>
+          <DialogSection label="Pricing" meta={<span className="msm-k">USD / 1M tokens</span>}>
+            <div className={'msm-ctx' + (costOver ? ' msm-ctx--over' : '')}>
+              <div
+                className="msm-override msm-row--click"
+                onClick={(event) => rowToggle(event, () => setCostOverride(!costOver))}
+              >
+                <span>
+                  <span className="msm-row-name">Override pricing</span>
+                </span>
+                <span className="msm-row-right">
+                  <Toggle checked={costOver} onChange={setCostOverride} label="Override pricing" visuallyHidden />
+                </span>
+              </div>
+              <div className="msm-prices">
+                {COST_LEGS.map((leg) => (
+                  <label className="msm-price" key={leg.key}>
+                    <span className="msm-custom-k">{leg.label}</span>
+                    <input
+                      className="text-input text-input--num"
+                      value={costOver ? prices[leg.key] : ''}
+                      onChange={(event) => onPriceInput(leg.key, event.target.value)}
+                      inputMode="decimal"
+                      placeholder={fallbackCost === undefined ? '0' : String(fallbackCost[leg.key])}
+                      aria-label={`${leg.label} price`}
+                      disabled={!costOver}
+                      aria-invalid={costOver && priceProblem(prices[leg.key]) !== null}
+                    />
+                  </label>
+                ))}
+              </div>
+              {priceErrors.length > 0 ? (
+                <p className="msm-note msm-error" role="alert">
+                  {priceErrors.map((leg) => leg.label).join(', ')}: {priceProblem(prices[priceErrors[0]!.key])}
+                </p>
+              ) : null}
+              {!costOver ? (
+                <p className="msm-note">{fallbackCost === undefined ? 'No price known' : `${costSource} price shown as placeholders`}</p>
+              ) : null}
+            </div>
+          </DialogSection>
+          <DialogSection label="Name">
+            <div className="msm-ctx msm-ctx--over">
+              <div className="msm-custom">
+                <span className="msm-custom-k">Alias</span>
+                <input
+                  className="text-input text-input--mono msm-alias"
+                  value={draft.alias}
+                  onChange={(event) => setDraft((d) => ({ ...d, alias: event.target.value }))}
+                  placeholder={model}
+                  aria-label="Model alias"
+                  aria-invalid={aliasError !== null}
+                  spellCheck={false}
+                />
+              </div>
+              <p className="msm-note">
+                {aliasError ?? (draft.alias.trim() === ''
+                  ? 'Clients see the provider id. Set a shorter name to publish instead.'
+                  : <>Clients see <b className="num">{providerId}/{draft.alias.trim()}</b>; requests still go upstream as <b className="num">{model}</b>.</>)}
+              </p>
             </div>
           </DialogSection>
           {isOverridableWire(providerWire) ? (

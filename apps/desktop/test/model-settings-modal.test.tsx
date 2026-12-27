@@ -40,9 +40,12 @@ describe('model settings modal', () => {
     return input
   }
 
-  function toggle(name: string): HTMLInputElement | null {
-    const label = [...document.body.querySelectorAll('label.toggle')].find((l) => l.textContent === name)
-    return label?.querySelector('input') ?? null
+  function inputButton(name: string): HTMLButtonElement | null {
+    return [...document.body.querySelectorAll<HTMLButtonElement>('[aria-label="Input"] button')].find((b) => b.textContent === name) ?? null
+  }
+
+  function accepts(name: string): boolean {
+    return inputButton(name)?.getAttribute('aria-pressed') === 'true'
   }
 
   function pickApi(name: string): void {
@@ -162,9 +165,9 @@ describe('model settings modal', () => {
     expect(reset?.disabled).toBe(true)
     expect(field('Model alias').value).toBe('')
     expect(field('Custom context window').value).toBe('')
-    expect(toggle('Image')?.checked).toBe(true)
-    expect(toggle('Audio')?.checked).toBe(true)
-    expect(toggle('Video')?.checked).toBe(false)
+    expect(accepts('Image')).toBe(true)
+    expect(accepts('Audio')).toBe(true)
+    expect(accepts('Video')).toBe(false)
     act(() => saveButton().click())
     expect(draftToSettings(onSave.mock.calls[0]?.[0] as ModelSettingsDraft, 'chat')).toEqual({})
   })
@@ -172,42 +175,42 @@ describe('model settings modal', () => {
   it('saves only the audio or video toggle the user touched', () => {
     const onSave = vi.fn()
     render(onSave, [], undefined, { audioDefault: true })
-    expect(toggle('Audio')?.checked).toBe(true)
+    expect(accepts('Audio')).toBe(true)
     act(() => saveButton().click())
     expect(draftToSettings(onSave.mock.calls[0]?.[0] as ModelSettingsDraft, 'chat')).toEqual({})
 
-    act(() => toggle('Video')?.click())
+    act(() => inputButton('Video')?.click())
     act(() => saveButton().click())
     expect(draftToSettings(onSave.mock.calls[1]?.[0] as ModelSettingsDraft, 'chat')).toEqual({ videoInput: true })
 
-    act(() => toggle('Audio')?.click())
+    act(() => inputButton('Audio')?.click())
     act(() => saveButton().click())
     expect(draftToSettings(onSave.mock.calls[2]?.[0] as ModelSettingsDraft, 'chat')).toEqual({ audioInput: false, videoInput: true })
   })
 
   it('offers audio and video only on an API that can carry them', () => {
     render(vi.fn(), [], undefined, { providerWire: 'messages' })
-    expect(toggle('Image')).not.toBeNull()
-    expect(toggle('Audio')).toBeNull()
-    expect(toggle('Video')).toBeNull()
+    expect(inputButton('Image')).not.toBeNull()
+    expect(inputButton('Audio')).toBeNull()
+    expect(inputButton('Video')).toBeNull()
     for (const name of ['openai-completions', 'openai-responses', 'google']) {
       pickApi(name)
-      expect(toggle('Audio')).not.toBeNull()
-      expect(toggle('Video')).not.toBeNull()
+      expect(inputButton('Audio')).not.toBeNull()
+      expect(inputButton('Video')).not.toBeNull()
     }
     pickApi('anthropic')
-    expect(toggle('Audio')).toBeNull()
-    expect(toggle('Video')).toBeNull()
+    expect(inputButton('Audio')).toBeNull()
+    expect(inputButton('Video')).toBeNull()
   })
 
   it('does not carry a default video input over to the Responses API', () => {
     const onSave = vi.fn()
     render(onSave, [], undefined, { videoDefault: true })
-    expect(toggle('Video')?.checked).toBe(true)
+    expect(accepts('Video')).toBe(true)
     pickApi('openai-responses')
-    expect(toggle('Video')?.checked).toBe(false)
-    act(() => toggle('Video')?.click())
-    expect(toggle('Video')?.checked).toBe(true)
+    expect(accepts('Video')).toBe(false)
+    act(() => inputButton('Video')?.click())
+    expect(accepts('Video')).toBe(true)
     act(() => saveButton().click())
     expect(draftToSettings(onSave.mock.calls[0]?.[0] as ModelSettingsDraft, 'chat')).toEqual({ videoInput: true, wire: 'responses' })
   })
