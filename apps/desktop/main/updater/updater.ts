@@ -75,7 +75,7 @@ export class UpdaterService {
     }
     autoUpdater.channel = channel
     autoUpdater.allowPrerelease = true
-    autoUpdater.allowDowngrade = requestRc && fromVersion !== 'rc'
+    autoUpdater.allowDowngrade = false
   }
 
   get status(): UpdaterStatus {

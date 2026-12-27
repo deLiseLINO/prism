@@ -11,6 +11,7 @@ import { AgentsApi } from '../shared/agents'
 import { IntegrationApi } from '../shared/integrations'
 import { ManagementProxy } from '../shared/management'
 import { TrayController } from './tray'
+import { createAutoUpdater } from './updater/auto-updater'
 import { UpdaterService } from './updater/updater'
 import { locateResource } from './daemon/resources'
 import { maintainHostDaemons } from './hosts/install'
@@ -79,7 +80,7 @@ async function bootstrap(): Promise<void> {
     { currentVersion: appVersion() },
     {
       autoUpdater: app.isPackaged &&
-        (process.platform !== 'linux' || canUpdateAppImage()) ? require('electron-updater').autoUpdater : null,
+        (process.platform !== 'linux' || canUpdateAppImage()) ? createAutoUpdater() : null,
       quitApp: () => app.quit(),
       canInstall: process.platform === 'linux' ? canUpdateAppImage : undefined,
       log: (line) => {
