@@ -103,8 +103,31 @@ type ImageContent struct {
 	Cache    CacheHint
 }
 
-func (TextContent) content()  {}
-func (ImageContent) content() {}
+// AudioContent and VideoContent are media files sent inside the request. Data
+// is the base64 payload as the client sent it: every wire takes base64.
+type AudioContent struct {
+	MIMEType string
+	Data     string
+}
+
+type VideoContent struct {
+	MIMEType string
+	Data     string
+}
+
+// VideoReference names a video the model inspects through the Responses
+// video_read tool; the file itself never enters the request.
+type VideoReference struct {
+	Execution string
+	VideoID   string
+	FileID    string
+}
+
+func (TextContent) content()    {}
+func (ImageContent) content()   {}
+func (AudioContent) content()   {}
+func (VideoContent) content()   {}
+func (VideoReference) content() {}
 
 type Item interface{ item() }
 
@@ -207,6 +230,23 @@ type CompactionMarker struct {
 	State OpaqueRef
 }
 
+// VideoReadItem is a call of the Responses video_read tool or its result.
+// Only the Responses wire has these items, so Raw keeps the JSON as it came.
+type VideoReadItem struct {
+	ID   ItemID
+	Type string
+	Raw  []byte
+}
+
+// IsVideoReadItem reports whether a Responses item type is a VideoReadItem.
+func IsVideoReadItem(typ string) bool {
+	switch typ {
+	case "video_metadata_call", "video_metadata_call_output", "video_read_call", "video_read_call_output":
+		return true
+	}
+	return false
+}
+
 func (Message) item()          {}
 func (ReasoningItem) item()    {}
 func (FunctionCall) item()     {}
@@ -218,6 +258,7 @@ func (LocalShellOutput) item() {}
 func (ToolSearchCall) item()   {}
 func (ToolSearchOutput) item() {}
 func (CompactionMarker) item() {}
+func (VideoReadItem) item()    {}
 
 type Tool interface{ tool() }
 
@@ -245,10 +286,15 @@ type LocalShellToolDef struct{}
 
 type ToolSearchToolDef struct{ Limit int }
 
+// VideoReadTool is the native Responses tool that lets a model ask for frames
+// and sound of a referenced video.
+type VideoReadTool struct{ Execution string }
+
 func (FunctionTool) tool()      {}
 func (CustomToolDef) tool()     {}
 func (LocalShellToolDef) tool() {}
 func (ToolSearchToolDef) tool() {}
+func (VideoReadTool) tool()     {}
 
 type ToolChoice interface{ toolChoice() }
 
@@ -503,4 +549,47 @@ func CollectImages(req Request) []ImageContent {
 		}
 	}
 	return images
+}
+
+// MediaInput tells which sound and video a request carries.
+type MediaInput struct {
+	Audio bool
+	// Video is a video file inside the request.
+	Video bool
+	// VideoRead is any part of the Responses video_read exchange.
+	VideoRead bool
+}
+
+func RequestMedia(req Request) MediaInput {
+	var m MediaInput
+	scan := func(content []Content) {
+		for _, c := range content {
+			switch c.(type) {
+			case AudioContent:
+				m.Audio = true
+			case VideoContent:
+				m.Video = true
+			case VideoReference:
+				m.VideoRead = true
+			}
+		}
+	}
+	for _, item := range req.Input {
+		switch item := item.(type) {
+		case Message:
+			scan(item.Content)
+		case FunctionOutput:
+			scan(item.Output)
+		case CustomToolOutput:
+			scan(item.Content)
+		case VideoReadItem:
+			m.VideoRead = true
+		}
+	}
+	for _, tool := range req.Tools {
+		if _, ok := tool.(VideoReadTool); ok {
+			m.VideoRead = true
+		}
+	}
+	return m
 }

@@ -19,6 +19,17 @@ describe('model settings after a concurrent change', () => {
     expect(edit).not.toHaveProperty('models')
   })
 
+  it('merges audio and video input changed on two machines and reports a real conflict', () => {
+    const opened = { ...base, modelSettings: { a: { audioInput: false, videoInput: false } } }
+    const current = { ...base, modelSettings: { a: { audioInput: true, videoInput: false } } }
+    const edit = modelEdit(opened, current, 'a', { audioInput: false, videoInput: true }, false)
+    expect(edit.modelSettings.a).toEqual({ audioInput: true, videoInput: true })
+
+    const cleared = { ...base, modelSettings: { a: {} } }
+    expect(() => modelEdit(opened, cleared, 'a', { audioInput: true, videoInput: false }, false)).toThrow('Audio input changed')
+    expect(() => modelEdit(opened, cleared, 'a', { videoInput: true }, false)).toThrow('Video input changed')
+  })
+
   it('cannot overwrite a different alias or restore a deleted model', () => {
     const current = { ...base, modelSettings: { a: { ...original, alias: 'other' } } }
     expect(() => modelEdit(base, current, 'a', { ...original, alias: 'mine' }, false)).toThrow('Alias changed')
@@ -32,7 +43,7 @@ describe('model settings after a concurrent change', () => {
   })
 
   it('drops every cleared field when another machine saved first', () => {
-    const saved = { ...original, contextWindow: 1000, imageInput: true, reasoningEfforts: ['low'], wire: 'chat' } as const
+    const saved = { ...original, contextWindow: 1000, imageInput: true, audioInput: true, videoInput: false, reasoningEfforts: ['low'], wire: 'chat' } as const
     const opened = { ...base, modelSettings: { a: saved } }
     const current = { ...base, modelSettings: { a: { ...saved, reasoningEfforts: ['low'], cost: { ...cost } } } }
     const edit = modelEdit(opened, current, 'a', {}, false)

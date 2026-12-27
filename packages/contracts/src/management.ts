@@ -122,6 +122,9 @@ export interface ResolvedFacts {
   readonly imageSource: 'manual' | 'listing' | 'catalog' | 'none'
   // Image input without the manual override; absent on older daemons.
   readonly imageDefault?: boolean
+  // The same for sound and video.
+  readonly audioDefault?: boolean
+  readonly videoDefault?: boolean
   readonly wire?: string
   readonly wireSource?: 'model' | 'provider'
   readonly kind?: 'image'
@@ -135,6 +138,8 @@ export interface ModelSettingsView {
   readonly maxOutput?: number
   readonly cost?: ModelCostView
   readonly imageInput?: boolean
+  readonly audioInput?: boolean
+  readonly videoInput?: boolean
   readonly reasoningEfforts?: readonly string[]
   readonly wire?: 'responses' | 'chat' | 'messages' | 'google'
 }

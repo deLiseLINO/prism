@@ -578,6 +578,8 @@ function ProviderDetail({ provider, data, stale, modelFilter, onChange, onSaved,
           providerWire={editor.base.wire}
           contextSource={provider.resolvedFacts?.[modalModel]?.contextSource ?? 'global'}
           imageDefault={provider.resolvedFacts?.[modalModel]?.imageDefault ?? provider.resolvedImage?.[modalModel] === true}
+          audioDefault={provider.resolvedFacts?.[modalModel]?.audioDefault}
+          videoDefault={provider.resolvedFacts?.[modalModel]?.videoDefault}
           fallbackMaxOutput={provider.resolvedFacts?.[modalModel]?.maxOutput ?? 0}
           maxOutputSource={provider.resolvedFacts?.[modalModel]?.maxOutputSource ?? 'none'}
           fallbackCost={catalogCostFallback(provider, modalModel)}

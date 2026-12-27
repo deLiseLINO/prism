@@ -147,7 +147,7 @@ func TestReasoningReplayIncludesSummary(t *testing.T) {
 		{
 			name:      "present",
 			reasoning: canon.ReasoningItem{ID: "rs_1", Summary: []canon.TextContent{{Text: "thinking"}}, State: canon.OpaqueRef{Store: canon.StoreWire, Key: "opaque"}},
-			want:      `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"thinking"}],"encrypted_content":"opaque"}`,
+			want:      `{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}],"encrypted_content":"opaque"}`,
 		},
 		{
 			name:      "foreign signature",

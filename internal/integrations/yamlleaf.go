@@ -240,6 +240,17 @@ func RenderProviderLeaf(providerID string, spec OmpProviderSpec, indent int) str
 			if model.ImageInput {
 				lines = append(lines, fields+pad+"- image")
 			}
+			if model.AudioInput {
+				lines = append(lines, fields+pad+"- audio")
+			}
+			if model.VideoInput {
+				lines = append(lines, fields+pad+"- video")
+				if model.API == apiResponses {
+					// omp offers video_read only where the model is known to
+					// take it, and it knows that of OpenAI's own endpoint alone.
+					lines = append(lines, fields+"compat:", fields+pad+"supportsVideoRead: true")
+				}
+			}
 			if model.ContextWindow > 0 {
 				lines = append(lines,
 					fields+"contextWindow: "+fmt.Sprintf("%d", model.ContextWindow),

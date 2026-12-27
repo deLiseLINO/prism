@@ -58,6 +58,11 @@ function fmt(n: number): string {
   return n.toLocaleString('en-US')
 }
 
+// The APIs whose requests can hold sound and video.
+function carriesMedia(wire: string): boolean {
+  return wire === 'chat' || wire === 'responses' || wire === 'google'
+}
+
 export interface ModelSettingsDraft {
   readonly alias: string
   readonly contextWindow: number | null
@@ -65,6 +70,10 @@ export interface ModelSettingsDraft {
   readonly cost: ModelCostView | null
   readonly imageInput: boolean
   readonly imageTouched: boolean
+  readonly audioInput: boolean
+  readonly audioTouched: boolean
+  readonly videoInput: boolean
+  readonly videoTouched: boolean
   readonly effortsOverride: boolean
   readonly efforts: ReadonlySet<string>
   readonly wireOverride: OverrideWire | null
@@ -73,6 +82,8 @@ export interface ModelSettingsDraft {
 export function draftFromSettings(
   settings: ModelSettingsView | undefined,
   imageDefault = false,
+  audioDefault = false,
+  videoDefault = false,
 ): ModelSettingsDraft {
   return {
     alias: settings?.alias ?? '',
@@ -81,6 +92,10 @@ export function draftFromSettings(
     cost: settings?.cost ?? null,
     imageInput: settings?.imageInput ?? imageDefault,
     imageTouched: settings?.imageInput !== undefined,
+    audioInput: settings?.audioInput ?? audioDefault,
+    audioTouched: settings?.audioInput !== undefined,
+    videoInput: settings?.videoInput ?? videoDefault,
+    videoTouched: settings?.videoInput !== undefined,
     effortsOverride: (settings?.reasoningEfforts?.length ?? 0) > 0,
     efforts: new Set(settings?.reasoningEfforts ?? []),
     wireOverride: settings?.wire ?? null,
@@ -95,6 +110,8 @@ export function draftToSettings(draft: ModelSettingsDraft, providerWire: string)
     ...(draft.maxOutput === null ? {} : { maxOutput: draft.maxOutput }),
     ...(draft.cost === null ? {} : { cost: draft.cost }),
     ...(draft.imageTouched ? { imageInput: draft.imageInput } : {}),
+    ...(draft.audioTouched ? { audioInput: draft.audioInput } : {}),
+    ...(draft.videoTouched ? { videoInput: draft.videoInput } : {}),
     ...(draft.effortsOverride ? { reasoningEfforts: [...draft.efforts] } : {}),
     ...(draft.wireOverride === null || draft.wireOverride === providerWire ? {} : { wire: draft.wireOverride }),
   }
@@ -107,8 +124,10 @@ export interface ModelSettingsModalProps {
   readonly fallbackContextWindow: number
   readonly providerWire: string
   readonly contextSource?: ContextSource
-  // Image input the model has without a manual setting.
+  // Image, audio and video input the model has without a manual setting.
   readonly imageDefault?: boolean
+  readonly audioDefault?: boolean
+  readonly videoDefault?: boolean
   readonly fallbackMaxOutput?: number
   readonly maxOutputSource?: FactSource
   readonly fallbackCost?: ModelCostView
@@ -127,6 +146,31 @@ function contextCustomText(initial: ModelSettingsView | undefined): string {
   return preset === undefined && value !== undefined ? String(value) : ''
 }
 
+function rowToggle(event: MouseEvent<HTMLDivElement>, apply: () => void): void {
+  if ((event.target as HTMLElement).closest('.toggle') !== null) return
+  apply()
+}
+
+const INPUT_ICONS = {
+  Image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9" r="1.5" /><path d="m4 18 5-5 3 3 4-5 5 5" /></>,
+  Audio: <path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4" />,
+  Video: <><rect x="2.5" y="5.5" width="13" height="13" rx="2.5" /><path d="m15.5 10 6-3.5v11l-6-3.5" /></>,
+}
+
+function InputButton({ kind, on, onChange, title }: {
+  readonly kind: keyof typeof INPUT_ICONS
+  readonly on: boolean
+  readonly onChange: (on: boolean) => void
+  readonly title?: string
+}): JSX.Element {
+  return (
+    <button type="button" className="msm-input" aria-pressed={on} title={title} onClick={() => onChange(!on)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">{INPUT_ICONS[kind]}</svg>
+      {kind}
+    </button>
+  )
+}
+
 export function ModelSettingsModal({
   providerId,
   model,
@@ -135,6 +179,8 @@ export function ModelSettingsModal({
   providerWire,
   contextSource = 'global',
   imageDefault = false,
+  audioDefault = false,
+  videoDefault = false,
   fallbackMaxOutput = 0,
   maxOutputSource = 'none',
   fallbackCost,
@@ -146,7 +192,7 @@ export function ModelSettingsModal({
   onCancel,
   onSave,
 }: ModelSettingsModalProps): JSX.Element {
-  const [draft, setDraft] = useState<ModelSettingsDraft>(() => draftFromSettings(initial, imageDefault))
+  const [draft, setDraft] = useState<ModelSettingsDraft>(() => draftFromSettings(initial, imageDefault, audioDefault, videoDefault))
   const [custom, setCustom] = useState(() => contextCustomText(initial))
 
   const [maxText, setMaxText] = useState(() => (initial?.maxOutput === undefined ? '' : String(initial.maxOutput)))
@@ -187,7 +233,7 @@ export function ModelSettingsModal({
   }
 
   function resetAll(): void {
-    setDraft(draftFromSettings(undefined, imageDefault))
+    setDraft(draftFromSettings(undefined, imageDefault, audioDefault, videoDefault))
     setCustom('')
     setMaxText('')
     setPrices(costText(null))
@@ -234,14 +280,12 @@ export function ModelSettingsModal({
     setDraft((d) => ({ ...d, contextWindow: digits === '' ? null : Number(digits) }))
   }
 
-  function rowToggle(event: MouseEvent<HTMLDivElement>, apply: () => void): void {
-    if ((event.target as HTMLElement).closest('.toggle') !== null) return
-    apply()
-  }
-
-  const effective = draft.contextWindow ?? fallbackContextWindow
   const ctxOver = draft.contextWindow !== null
   const wireOver = draft.wireOverride !== null
+  const wire = draft.wireOverride ?? providerWire
+  // On the Responses API the daemon never turns video on by itself, so a
+  // default resolved for another API does not carry over to it.
+  const videoOn = draft.videoInput && (draft.videoTouched || wire !== 'responses')
   const isPreset = CONTEXT_PRESETS.some((p) => p.value === draft.contextWindow)
   const aliasError = aliasProblem(draft.alias.trim(), model, takenNames)
   const maxOver = draft.maxOutput !== null
@@ -249,13 +293,13 @@ export function ModelSettingsModal({
   const priceErrors = costOver ? COST_LEGS.filter((leg) => priceProblem(prices[leg.key]) !== null) : []
   const saveDisabled = busy || aliasError !== null || priceErrors.length > 0 || (draft.effortsOverride && draft.efforts.size === 0)
   const nothingToReset = draft.alias === '' && !ctxOver && !maxOver && maxText === '' && !costOver &&
-    !draft.imageTouched && !draft.effortsOverride && !wireOver
+    !draft.imageTouched && !draft.audioTouched && !draft.videoTouched && !draft.effortsOverride && !wireOver
 
   return (
     <Dialog
       label={isNew ? 'New model ' + model : 'Model settings ' + model}
       title={<span className="num">{model}</span>}
-      subtitle={<span className="badge badge--muted">{providerId}</span>}
+      subtitle={<span className="msm-suffix">{providerId}</span>}
       onClose={onCancel}
       error={error && <p className="msm-note msm-error" role="alert">{error.message}</p>}
       footer={
@@ -273,52 +317,7 @@ export function ModelSettingsModal({
         </>
       }
     >
-          <DialogSection label="Name" meta={<span className="msm-tag num">{draft.alias.trim() === '' ? 'default' : 'alias'}</span>}>
-            <div className="msm-ctx msm-ctx--over">
-              <div className="msm-custom">
-                <span className="msm-custom-k">Alias</span>
-                <input
-                  className="text-input text-input--mono msm-alias"
-                  value={draft.alias}
-                  onChange={(event) => setDraft((d) => ({ ...d, alias: event.target.value }))}
-                  placeholder={model}
-                  aria-label="Model alias"
-                  aria-invalid={aliasError !== null}
-                  spellCheck={false}
-                />
-              </div>
-              <p className="msm-note">
-                {aliasError ?? (draft.alias.trim() === ''
-                  ? 'Clients see the provider id. Set a shorter name to publish instead.'
-                  : <>Clients see <b className="num">{providerId}/{draft.alias.trim()}</b>; requests still go upstream as <b className="num">{model}</b>.</>)}
-              </p>
-            </div>
-          </DialogSection>
-          <DialogSection label="Input">
-            <div
-              className="msm-row msm-row--click"
-              onClick={(event) =>
-                rowToggle(event, () => setDraft((d) => ({ ...d, imageTouched: true, imageInput: !d.imageInput })))
-              }
-            >
-              <span>
-                <span className="msm-row-name">Image input</span>
-              </span>
-              <span className="msm-row-right">
-                <Toggle
-                  checked={draft.imageInput}
-                  onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
-                  label="Image input"
-                  visuallyHidden
-                />
-              </span>
-            </div>
-          </DialogSection>
-          <DialogSection label="Context window" meta={<>
-                <span className="msm-tag num">{ctxOver ? 'custom' : 'default'}</span>
-                <span className="msm-k">Effective</span>
-                <span className="msm-v num">{fmt(effective)}</span>
-              </>}>
+          <DialogSection label="Context window">
             <div className={'msm-ctx' + (ctxOver ? ' msm-ctx--over' : '')}>
               <div
                 className="msm-override msm-row--click"
@@ -361,19 +360,12 @@ export function ModelSettingsModal({
                 />
                 <span className="msm-suffix">tokens</span>
               </div>
-              <p className="msm-note">
-                Effective <b className="num">{fmt(effective)} tokens</b>
-                {ctxOver
-                  ? ' · applies to this model'
-                  : ` · ${contextCaption(contextSource, fallbackContextWindow)}`}
-              </p>
+              {!ctxOver ? (
+                <p className="msm-note">{contextCaption(contextSource, fallbackContextWindow)}</p>
+              ) : null}
             </div>
           </DialogSection>
-          <DialogSection label="Max output" meta={<>
-                <span className="msm-tag num">{maxOver ? 'custom' : 'default'}</span>
-                <span className="msm-k">Effective</span>
-                <span className="msm-v num">{maxOver ? fmt(draft.maxOutput ?? 0) : fallbackMaxOutput > 0 ? fmt(fallbackMaxOutput) : 'unknown'}</span>
-              </>}>
+          <DialogSection label="Max output">
             <div className={'msm-ctx' + (maxOver ? ' msm-ctx--over' : '')}>
               <div
                 className="msm-override msm-row--click"
@@ -400,49 +392,6 @@ export function ModelSettingsModal({
               </div>
               {!maxOver ? (
                 <p className="msm-note">{fallbackMaxOutput > 0 ? `${maxOutputSource} ${fmt(fallbackMaxOutput)}` : 'No limit known'}</p>
-              ) : null}
-            </div>
-          </DialogSection>
-          <DialogSection label="Pricing" meta={<>
-                <span className="msm-tag num">{costOver ? 'custom' : 'default'}</span>
-                <span className="msm-k">USD / 1M tokens</span>
-              </>}>
-            <div className={'msm-ctx' + (costOver ? ' msm-ctx--over' : '')}>
-              <div
-                className="msm-override msm-row--click"
-                onClick={(event) => rowToggle(event, () => setCostOverride(!costOver))}
-              >
-                <span>
-                  <span className="msm-row-name">Override pricing</span>
-                </span>
-                <span className="msm-row-right">
-                  <Toggle checked={costOver} onChange={setCostOverride} label="Override pricing" visuallyHidden />
-                </span>
-              </div>
-              <div className="msm-prices">
-                {COST_LEGS.map((leg) => (
-                  <label className="msm-price" key={leg.key}>
-                    <span className="msm-custom-k">{leg.label}</span>
-                    <input
-                      className="text-input text-input--num"
-                      value={costOver ? prices[leg.key] : ''}
-                      onChange={(event) => onPriceInput(leg.key, event.target.value)}
-                      inputMode="decimal"
-                      placeholder={fallbackCost === undefined ? '0' : String(fallbackCost[leg.key])}
-                      aria-label={`${leg.label} price`}
-                      disabled={!costOver}
-                      aria-invalid={costOver && priceProblem(prices[leg.key]) !== null}
-                    />
-                  </label>
-                ))}
-              </div>
-              {priceErrors.length > 0 ? (
-                <p className="msm-note msm-error" role="alert">
-                  {priceErrors.map((leg) => leg.label).join(', ')}: {priceProblem(prices[priceErrors[0]!.key])}
-                </p>
-              ) : null}
-              {!costOver ? (
-                <p className="msm-note">{fallbackCost === undefined ? 'No price known' : `${costSource} price shown as placeholders`}</p>
               ) : null}
             </div>
           </DialogSection>
@@ -493,12 +442,93 @@ export function ModelSettingsModal({
               </div>
             </div>
           </DialogSection>
+          <DialogSection label="Input">
+            <div className="msm-inputs" role="group" aria-label="Input">
+              <InputButton
+                kind="Image"
+                on={draft.imageInput}
+                onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
+              />
+              {carriesMedia(wire) ? (
+                <>
+                  <InputButton
+                    kind="Audio"
+                    on={draft.audioInput}
+                    onChange={(audioInput) => setDraft((d) => ({ ...d, audioTouched: true, audioInput }))}
+                  />
+                  <InputButton
+                    kind="Video"
+                    on={videoOn}
+                    onChange={(videoInput) => setDraft((d) => ({ ...d, videoTouched: true, videoInput }))}
+                    title={wire === 'responses' ? 'Needs a provider that supports the video_read tool' : undefined}
+                  />
+                </>
+              ) : null}
+            </div>
+          </DialogSection>
+          <DialogSection label="Pricing" meta={<span className="msm-k">USD / 1M tokens</span>}>
+            <div className={'msm-ctx' + (costOver ? ' msm-ctx--over' : '')}>
+              <div
+                className="msm-override msm-row--click"
+                onClick={(event) => rowToggle(event, () => setCostOverride(!costOver))}
+              >
+                <span>
+                  <span className="msm-row-name">Override pricing</span>
+                </span>
+                <span className="msm-row-right">
+                  <Toggle checked={costOver} onChange={setCostOverride} label="Override pricing" visuallyHidden />
+                </span>
+              </div>
+              <div className="msm-prices">
+                {COST_LEGS.map((leg) => (
+                  <label className="msm-price" key={leg.key}>
+                    <span className="msm-custom-k">{leg.label}</span>
+                    <input
+                      className="text-input text-input--num"
+                      value={costOver ? prices[leg.key] : ''}
+                      onChange={(event) => onPriceInput(leg.key, event.target.value)}
+                      inputMode="decimal"
+                      placeholder={fallbackCost === undefined ? '0' : String(fallbackCost[leg.key])}
+                      aria-label={`${leg.label} price`}
+                      disabled={!costOver}
+                      aria-invalid={costOver && priceProblem(prices[leg.key]) !== null}
+                    />
+                  </label>
+                ))}
+              </div>
+              {priceErrors.length > 0 ? (
+                <p className="msm-note msm-error" role="alert">
+                  {priceErrors.map((leg) => leg.label).join(', ')}: {priceProblem(prices[priceErrors[0]!.key])}
+                </p>
+              ) : null}
+              {!costOver ? (
+                <p className="msm-note">{fallbackCost === undefined ? 'No price known' : `${costSource} price shown as placeholders`}</p>
+              ) : null}
+            </div>
+          </DialogSection>
+          <DialogSection label="Name">
+            <div className="msm-ctx msm-ctx--over">
+              <div className="msm-custom">
+                <span className="msm-custom-k">Alias</span>
+                <input
+                  className="text-input text-input--mono msm-alias"
+                  value={draft.alias}
+                  onChange={(event) => setDraft((d) => ({ ...d, alias: event.target.value }))}
+                  placeholder={model}
+                  aria-label="Model alias"
+                  aria-invalid={aliasError !== null}
+                  spellCheck={false}
+                />
+              </div>
+              <p className="msm-note">
+                {aliasError ?? (draft.alias.trim() === ''
+                  ? 'Clients see the provider id. Set a shorter name to publish instead.'
+                  : <>Clients see <b className="num">{providerId}/{draft.alias.trim()}</b>; requests still go upstream as <b className="num">{model}</b>.</>)}
+              </p>
+            </div>
+          </DialogSection>
           {isOverridableWire(providerWire) ? (
-            <DialogSection label="API" meta={<>
-                  <span className="msm-tag num">{wireOver ? 'custom' : 'default'}</span>
-                  <span className="msm-k">Effective</span>
-                  <span className="msm-v num">{wireLabel(draft.wireOverride ?? providerWire)}</span>
-                </>}>
+            <DialogSection label="API" meta={<span className="msm-v num">{wireLabel(wire)}</span>}>
               <div className={'msm-ctx' + (wireOver ? ' msm-ctx--over' : '')}>
                 <div
                   className="msm-override msm-row--click"
@@ -517,15 +547,15 @@ export function ModelSettingsModal({
                   </span>
                 </div>
                 <div className="seg seg--wrap" role="group" aria-label="API">
-                  {OVERRIDE_WIRES.map((wire) => (
+                  {OVERRIDE_WIRES.map((option) => (
                     <button
-                      key={wire.value}
+                      key={option.value}
                       type="button"
                       className="seg-btn"
-                      aria-pressed={draft.wireOverride === wire.value}
-                      onClick={() => setDraft((d) => ({ ...d, wireOverride: wire.value }))}
+                      aria-pressed={draft.wireOverride === option.value}
+                      onClick={() => setDraft((d) => ({ ...d, wireOverride: option.value }))}
                     >
-                      {wire.label}
+                      {option.label}
                     </button>
                   ))}
                 </div>

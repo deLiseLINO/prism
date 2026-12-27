@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
@@ -14,6 +15,8 @@ import (
 const (
 	toolImagesIntro   = "Images returned by the tool calls above:"
 	toolImageOnlyText = "The tool returned an image. It is attached in the next user message."
+	toolMediaIntro    = "Files returned by the tool calls above:"
+	toolMediaOnlyText = "The tool returned a media file. It is attached in the next user message."
 )
 
 type body struct {
@@ -48,14 +51,25 @@ type message struct {
 }
 
 type contentPart struct {
-	Type     string    `json:"type"`
-	Text     string    `json:"text,omitempty"`
-	ImageURL *imageURL `json:"image_url,omitempty"`
+	Type       string      `json:"type"`
+	Text       string      `json:"text,omitempty"`
+	ImageURL   *imageURL   `json:"image_url,omitempty"`
+	InputAudio *inputAudio `json:"input_audio,omitempty"`
+	VideoURL   *videoURL   `json:"video_url,omitempty"`
 }
 
 type imageURL struct {
 	URL    string `json:"url"`
 	Detail string `json:"detail,omitempty"`
+}
+
+type inputAudio struct {
+	Data   string `json:"data"`
+	Format string `json:"format"`
+}
+
+type videoURL struct {
+	URL string `json:"url"`
 }
 
 type toolCall struct {
@@ -262,7 +276,11 @@ func messagesFrom(req canon.Request) ([]message, error) {
 		}
 		if len(images)+len(held) > 0 && !resultFollows(req.Input[i+1:]) {
 			if len(images) > 0 {
-				parts := append([]contentPart{{Type: "text", Text: toolImagesIntro}}, images...)
+				intro := toolImagesIntro
+				if !onlyImages(images) {
+					intro = toolMediaIntro
+				}
+				parts := append([]contentPart{{Type: "text", Text: intro}}, images...)
 				out = append(out, message{Role: "user", Content: parts})
 			}
 			out = append(out, held...)
@@ -341,6 +359,10 @@ func contentFromContent(content []canon.Content) (any, error) {
 			parts = append(parts, contentPart{Type: "text", Text: p.Text})
 		case canon.ImageContent:
 			parts = append(parts, imagePart(p))
+		case canon.AudioContent:
+			parts = append(parts, audioPart(p))
+		case canon.VideoContent:
+			parts = append(parts, videoPart(p))
 		default:
 			return nil, fmt.Errorf("customchat input: unsupported canonical content %T", c)
 		}
@@ -361,7 +383,7 @@ func textFromContent(content []canon.Content) (string, error) {
 }
 
 // toolOutput splits a tool result into the text a tool message holds and the
-// images, which only a user message can carry on this wire.
+// images, sound and video, which only a user message can carry on this wire.
 func toolOutput(content []canon.Content) (string, []contentPart, error) {
 	texts := make([]string, 0, len(content))
 	var images []contentPart
@@ -371,6 +393,10 @@ func toolOutput(content []canon.Content) (string, []contentPart, error) {
 			texts = append(texts, p.Text)
 		case canon.ImageContent:
 			images = append(images, imagePart(p))
+		case canon.AudioContent:
+			images = append(images, audioPart(p))
+		case canon.VideoContent:
+			images = append(images, videoPart(p))
 		default:
 			return "", nil, fmt.Errorf("customchat input: tool result content %T is not representable in chat completions", c)
 		}
@@ -378,6 +404,9 @@ func toolOutput(content []canon.Content) (string, []contentPart, error) {
 	text := strings.Join(texts, "\n\n")
 	if len(images) > 0 && strings.TrimSpace(text) == "" {
 		text = toolImageOnlyText
+		if !onlyImages(images) {
+			text = toolMediaOnlyText
+		}
 	}
 	return text, images, nil
 }
@@ -398,6 +427,22 @@ func resultFollows(items []canon.Item) bool {
 		}
 	}
 	return false
+}
+
+func onlyImages(parts []contentPart) bool {
+	return !slices.ContainsFunc(parts, func(p contentPart) bool { return p.ImageURL == nil })
+}
+
+func audioPart(a canon.AudioContent) contentPart {
+	format := strings.TrimPrefix(strings.TrimPrefix(a.MIMEType, "audio/"), "x-")
+	if format == "mpeg" {
+		format = "mp3"
+	}
+	return contentPart{Type: "input_audio", InputAudio: &inputAudio{Data: a.Data, Format: format}}
+}
+
+func videoPart(v canon.VideoContent) contentPart {
+	return contentPart{Type: "video_url", VideoURL: &videoURL{URL: "data:" + v.MIMEType + ";base64," + v.Data}}
 }
 
 func imagePart(img canon.ImageContent) contentPart {

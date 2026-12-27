@@ -93,7 +93,9 @@ func parseOpenAIModel(raw json.RawMessage) (listedModel, bool) {
 		ID:            row.ID,
 		ContextWindow: openAIWindow(row.MaxModelLen, row.ContextLength),
 		MaxOutput:     openAIMaxOutput(row.MaxOutputTokens, row.MaxCompletionTokens, row.TopProvider),
-		Image:         openAIImage(row.Input, row.InputModalities, archInput),
+		Image:         openAIInput("image", row.Input, row.InputModalities, archInput),
+		Audio:         openAIInput("audio", row.Input, row.InputModalities, archInput),
+		Video:         openAIInput("video", row.Input, row.InputModalities, archInput),
 		Kind:          openAIKind(row.OutputModalities, archOutput),
 	}, true
 }
@@ -171,39 +173,26 @@ func positiveNumber(raw json.RawMessage) *int {
 	return &v
 }
 
-func openAIImage(fields ...json.RawMessage) *bool {
+// openAIInput reports whether a row names kind among its inputs, nil when the
+// row declares no inputs at all.
+func openAIInput(kind string, fields ...json.RawMessage) *bool {
 	saw := false
 	on := false
 	for _, raw := range fields {
-		present, hasImage, ok := modalityField(raw)
-		if !ok || !present {
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var modalities []string
+		if err := json.Unmarshal(raw, &modalities); err != nil {
 			continue
 		}
 		saw = true
-		if hasImage {
-			on = true
-		}
+		on = on || slices.Contains(modalities, kind)
 	}
 	if !saw {
 		return nil
 	}
 	return &on
-}
-
-func modalityField(raw json.RawMessage) (present, hasImage, ok bool) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return false, false, true
-	}
-	var modalities []string
-	if err := json.Unmarshal(raw, &modalities); err != nil {
-		return false, false, false
-	}
-	for _, modality := range modalities {
-		if modality == "image" {
-			return true, true, true
-		}
-	}
-	return true, false, true
 }
 
 func parseGeminiModelList(body []byte) ([]listedModel, error) {

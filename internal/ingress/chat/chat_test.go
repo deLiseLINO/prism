@@ -416,6 +416,9 @@ func TestParseErrors(t *testing.T) {
 		{"unknown role", `{"model":"a/b","messages":[{"role":"root","content":"x"}]}`, ReasonInvalidField, "messages[0].role"},
 		{"unsupported tool type", `{"model":"a/b","messages":[{"role":"user","content":"x"}],"tools":[{"type":"custom"}]}`, ReasonInvalidField, "tools[0].type"},
 		{"bad image url", `{"model":"a/b","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x/y.png"}}]}]}`, ReasonInvalidField, "messages[0].content[0].image_url.url"},
+		{"audio without data", `{"model":"a/b","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"format":"wav"}}]}]}`, ReasonMissingField, "messages[0].content[0].input_audio.data"},
+		{"audio without format", `{"model":"a/b","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"UklG"}}]}]}`, ReasonMissingField, "messages[0].content[0].input_audio.format"},
+		{"video by link", `{"model":"a/b","messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://example.com/a.mp4"}}]}]}`, ReasonInvalidField, "messages[0].content[0].video_url.url"},
 		{"unknown content part", `{"model":"a/b","messages":[{"role":"user","content":[{"type":"audio"}]}]}`, ReasonInvalidField, "messages[0].content[0].type"},
 	}
 	for _, tt := range tests {

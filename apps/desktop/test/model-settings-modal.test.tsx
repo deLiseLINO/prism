@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelSettingsView } from '@prism/contracts'
-import { ModelSettingsModal, draftToSettings, type ModelSettingsDraft } from '../renderer/src/components/ModelSettingsModal'
+import { ModelSettingsModal, draftToSettings, type ModelSettingsDraft, type ModelSettingsModalProps } from '../renderer/src/components/ModelSettingsModal'
 
 vi.mock('../renderer/src/bridge', () => ({ bridge: {} }))
 
@@ -40,6 +40,20 @@ describe('model settings modal', () => {
     return input
   }
 
+  function inputButton(name: string): HTMLButtonElement | null {
+    return [...document.body.querySelectorAll<HTMLButtonElement>('[aria-label="Input"] button')].find((b) => b.textContent === name) ?? null
+  }
+
+  function accepts(name: string): boolean {
+    return inputButton(name)?.getAttribute('aria-pressed') === 'true'
+  }
+
+  function pickApi(name: string): void {
+    const button = [...document.body.querySelectorAll<HTMLButtonElement>('[aria-label="API"] button')].find((b) => b.textContent === name)
+    if (button === undefined) throw new Error(`no API ${name}`)
+    act(() => button.click())
+  }
+
   function saveButton(): HTMLButtonElement {
     const btn = [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Save')
     if (btn === undefined) throw new Error('no save')
@@ -50,7 +64,7 @@ describe('model settings modal', () => {
     onSave: (d: ModelSettingsDraft) => void,
     takenNames: readonly string[] = [],
     initial?: ModelSettingsView,
-    imageDefault?: boolean,
+    props: Partial<ModelSettingsModalProps> = {},
   ): void {
     act(() => {
       root.render(
@@ -66,10 +80,10 @@ describe('model settings modal', () => {
           costSource="catalog"
           takenNames={takenNames}
           initial={initial}
-          imageDefault={imageDefault}
           busy={false}
           onCancel={() => undefined}
           onSave={onSave}
+          {...props}
         />,
       )
     })
@@ -140,18 +154,64 @@ describe('model settings modal', () => {
       maxOutput: 4096,
       cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
       imageInput: false,
+      audioInput: false,
+      videoInput: true,
       reasoningEfforts: ['low'],
       wire: 'responses',
-    }, true)
+    }, { imageDefault: true, audioDefault: true })
     const reset = [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Reset to defaults')
     expect(reset?.disabled).toBe(false)
     act(() => reset?.click())
     expect(reset?.disabled).toBe(true)
     expect(field('Model alias').value).toBe('')
     expect(field('Custom context window').value).toBe('')
-    const image = [...document.body.querySelectorAll('label.toggle')].find((l) => l.textContent === 'Image input')
-    expect(image?.querySelector('input')?.checked).toBe(true)
+    expect(accepts('Image')).toBe(true)
+    expect(accepts('Audio')).toBe(true)
+    expect(accepts('Video')).toBe(false)
     act(() => saveButton().click())
     expect(draftToSettings(onSave.mock.calls[0]?.[0] as ModelSettingsDraft, 'chat')).toEqual({})
+  })
+
+  it('saves only the audio or video toggle the user touched', () => {
+    const onSave = vi.fn()
+    render(onSave, [], undefined, { audioDefault: true })
+    expect(accepts('Audio')).toBe(true)
+    act(() => saveButton().click())
+    expect(draftToSettings(onSave.mock.calls[0]?.[0] as ModelSettingsDraft, 'chat')).toEqual({})
+
+    act(() => inputButton('Video')?.click())
+    act(() => saveButton().click())
+    expect(draftToSettings(onSave.mock.calls[1]?.[0] as ModelSettingsDraft, 'chat')).toEqual({ videoInput: true })
+
+    act(() => inputButton('Audio')?.click())
+    act(() => saveButton().click())
+    expect(draftToSettings(onSave.mock.calls[2]?.[0] as ModelSettingsDraft, 'chat')).toEqual({ audioInput: false, videoInput: true })
+  })
+
+  it('offers audio and video only on an API that can carry them', () => {
+    render(vi.fn(), [], undefined, { providerWire: 'messages' })
+    expect(inputButton('Image')).not.toBeNull()
+    expect(inputButton('Audio')).toBeNull()
+    expect(inputButton('Video')).toBeNull()
+    for (const name of ['openai-completions', 'openai-responses', 'google']) {
+      pickApi(name)
+      expect(inputButton('Audio')).not.toBeNull()
+      expect(inputButton('Video')).not.toBeNull()
+    }
+    pickApi('anthropic')
+    expect(inputButton('Audio')).toBeNull()
+    expect(inputButton('Video')).toBeNull()
+  })
+
+  it('does not carry a default video input over to the Responses API', () => {
+    const onSave = vi.fn()
+    render(onSave, [], undefined, { videoDefault: true })
+    expect(accepts('Video')).toBe(true)
+    pickApi('openai-responses')
+    expect(accepts('Video')).toBe(false)
+    act(() => inputButton('Video')?.click())
+    expect(accepts('Video')).toBe(true)
+    act(() => saveButton().click())
+    expect(draftToSettings(onSave.mock.calls[0]?.[0] as ModelSettingsDraft, 'chat')).toEqual({ videoInput: true, wire: 'responses' })
   })
 })

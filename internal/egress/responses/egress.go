@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -709,6 +710,8 @@ func itemIdentity(item canon.Item) (canon.ItemID, string, error) {
 		return t.ID, "local_shell_call", nil
 	case canon.CompactionMarker:
 		return t.ID, "compaction", nil
+	case canon.VideoReadItem:
+		return t.ID, t.Type, nil
 	default:
 		return "", "", fmt.Errorf("egress/responses: unsupported output item %T", item)
 	}
@@ -769,6 +772,14 @@ func (e *Egress) openItemWire(item canon.Item, kind, wireID, status string) (map
 		delete(wire, "status")
 		wire["id"] = wireID
 		wire["encrypted_content"] = t.State.Key
+	case canon.VideoReadItem:
+		decoder := json.NewDecoder(bytes.NewReader(t.Raw))
+		decoder.UseNumber()
+		var raw map[string]any
+		if err := decoder.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("egress/responses: %s: %w", t.Type, err)
+		}
+		return raw, nil
 	default:
 		return nil, fmt.Errorf("egress/responses: unsupported output item %T", item)
 	}

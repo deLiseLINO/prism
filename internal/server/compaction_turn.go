@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
@@ -28,9 +29,11 @@ type compactionTurnRunner struct{ inner provider.Runner }
 // read what it returns. Everyone else writes a summary, which any model reads.
 func (r compactionTurnRunner) Run(ctx context.Context, req provider.RunRequest, sink provider.Sink) error {
 	if req.Target.Wire == provider.WireCodex {
-		if !req.Target.ImageInput {
-			req.Request.Input = withoutImages(req.Request.Input)
-		}
+		req.Request.Input = withoutMedia(req.Request.Input, req.Target.ImageInput)
+		req.Request.Tools = slices.DeleteFunc(slices.Clone(req.Request.Tools), func(t canon.Tool) bool {
+			_, videoRead := t.(canon.VideoReadTool)
+			return videoRead
+		})
 		return r.inner.Run(ctx, req, sink)
 	}
 	req.Request = summaryRequest(req.Request)

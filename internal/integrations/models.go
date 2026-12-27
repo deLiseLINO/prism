@@ -29,6 +29,8 @@ type Model struct {
 	ContextWindow          int
 	MaxOutputTokens        int
 	ImageInput             bool
+	AudioInput             bool
+	VideoInput             bool
 	ReasoningEfforts       []string
 	DefaultReasoningEffort string
 	API                    string
