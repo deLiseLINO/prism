@@ -18,6 +18,16 @@ describe('model settings draft', () => {
     expect(draftToSettings(draft, 'responses')).toEqual({ imageInput: false })
   })
 
+  it('saves audio and video input only once set by hand, each on its own', () => {
+    const untouched = draftFromSettings(undefined, false, true, true)
+    expect(untouched).toMatchObject({ audioInput: true, videoInput: true })
+    expect(draftToSettings(untouched, 'chat')).toEqual({})
+    expect(draftToSettings({ ...untouched, audioTouched: true, audioInput: false }, 'chat')).toEqual({ audioInput: false })
+
+    const saved = draftFromSettings({ audioInput: true, videoInput: false }, false, false, true)
+    expect(draftToSettings(saved, 'chat')).toEqual({ audioInput: true, videoInput: false })
+  })
+
   it('omits an empty context field and keeps a set override', () => {
     const draft = draftFromSettings({ contextWindow: 128000, imageInput: true })
     expect(draftToSettings(draft, 'responses')).toEqual({ contextWindow: 128000, imageInput: true })

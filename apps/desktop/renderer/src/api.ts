@@ -321,6 +321,8 @@ export interface ModelSettingsView {
   readonly maxOutput?: number
   readonly cost?: ModelCostView
   readonly imageInput?: boolean
+  readonly audioInput?: boolean
+  readonly videoInput?: boolean
   readonly reasoningEfforts?: readonly string[]
   readonly wire?: 'responses' | 'chat' | 'messages' | 'google'
 }

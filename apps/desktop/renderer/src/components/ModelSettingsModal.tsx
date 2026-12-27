@@ -58,6 +58,11 @@ function fmt(n: number): string {
   return n.toLocaleString('en-US')
 }
 
+// The APIs whose requests can hold sound and video.
+function carriesMedia(wire: string): boolean {
+  return wire === 'chat' || wire === 'responses' || wire === 'google'
+}
+
 export interface ModelSettingsDraft {
   readonly alias: string
   readonly contextWindow: number | null
@@ -65,6 +70,10 @@ export interface ModelSettingsDraft {
   readonly cost: ModelCostView | null
   readonly imageInput: boolean
   readonly imageTouched: boolean
+  readonly audioInput: boolean
+  readonly audioTouched: boolean
+  readonly videoInput: boolean
+  readonly videoTouched: boolean
   readonly effortsOverride: boolean
   readonly efforts: ReadonlySet<string>
   readonly wireOverride: OverrideWire | null
@@ -73,6 +82,8 @@ export interface ModelSettingsDraft {
 export function draftFromSettings(
   settings: ModelSettingsView | undefined,
   imageDefault = false,
+  audioDefault = false,
+  videoDefault = false,
 ): ModelSettingsDraft {
   return {
     alias: settings?.alias ?? '',
@@ -81,6 +92,10 @@ export function draftFromSettings(
     cost: settings?.cost ?? null,
     imageInput: settings?.imageInput ?? imageDefault,
     imageTouched: settings?.imageInput !== undefined,
+    audioInput: settings?.audioInput ?? audioDefault,
+    audioTouched: settings?.audioInput !== undefined,
+    videoInput: settings?.videoInput ?? videoDefault,
+    videoTouched: settings?.videoInput !== undefined,
     effortsOverride: (settings?.reasoningEfforts?.length ?? 0) > 0,
     efforts: new Set(settings?.reasoningEfforts ?? []),
     wireOverride: settings?.wire ?? null,
@@ -95,6 +110,8 @@ export function draftToSettings(draft: ModelSettingsDraft, providerWire: string)
     ...(draft.maxOutput === null ? {} : { maxOutput: draft.maxOutput }),
     ...(draft.cost === null ? {} : { cost: draft.cost }),
     ...(draft.imageTouched ? { imageInput: draft.imageInput } : {}),
+    ...(draft.audioTouched ? { audioInput: draft.audioInput } : {}),
+    ...(draft.videoTouched ? { videoInput: draft.videoInput } : {}),
     ...(draft.effortsOverride ? { reasoningEfforts: [...draft.efforts] } : {}),
     ...(draft.wireOverride === null || draft.wireOverride === providerWire ? {} : { wire: draft.wireOverride }),
   }
@@ -107,8 +124,10 @@ export interface ModelSettingsModalProps {
   readonly fallbackContextWindow: number
   readonly providerWire: string
   readonly contextSource?: ContextSource
-  // Image input the model has without a manual setting.
+  // Image, audio and video input the model has without a manual setting.
   readonly imageDefault?: boolean
+  readonly audioDefault?: boolean
+  readonly videoDefault?: boolean
   readonly fallbackMaxOutput?: number
   readonly maxOutputSource?: FactSource
   readonly fallbackCost?: ModelCostView
@@ -127,6 +146,28 @@ function contextCustomText(initial: ModelSettingsView | undefined): string {
   return preset === undefined && value !== undefined ? String(value) : ''
 }
 
+function rowToggle(event: MouseEvent<HTMLDivElement>, apply: () => void): void {
+  if ((event.target as HTMLElement).closest('.toggle') !== null) return
+  apply()
+}
+
+function InputRow({ label, checked, onChange }: {
+  readonly label: string
+  readonly checked: boolean
+  readonly onChange: (checked: boolean) => void
+}): JSX.Element {
+  return (
+    <div className="msm-row msm-row--click" onClick={(event) => rowToggle(event, () => onChange(!checked))}>
+      <span>
+        <span className="msm-row-name">{label}</span>
+      </span>
+      <span className="msm-row-right">
+        <Toggle checked={checked} onChange={onChange} label={label} visuallyHidden />
+      </span>
+    </div>
+  )
+}
+
 export function ModelSettingsModal({
   providerId,
   model,
@@ -135,6 +176,8 @@ export function ModelSettingsModal({
   providerWire,
   contextSource = 'global',
   imageDefault = false,
+  audioDefault = false,
+  videoDefault = false,
   fallbackMaxOutput = 0,
   maxOutputSource = 'none',
   fallbackCost,
@@ -146,7 +189,7 @@ export function ModelSettingsModal({
   onCancel,
   onSave,
 }: ModelSettingsModalProps): JSX.Element {
-  const [draft, setDraft] = useState<ModelSettingsDraft>(() => draftFromSettings(initial, imageDefault))
+  const [draft, setDraft] = useState<ModelSettingsDraft>(() => draftFromSettings(initial, imageDefault, audioDefault, videoDefault))
   const [custom, setCustom] = useState(() => contextCustomText(initial))
 
   const [maxText, setMaxText] = useState(() => (initial?.maxOutput === undefined ? '' : String(initial.maxOutput)))
@@ -187,7 +230,7 @@ export function ModelSettingsModal({
   }
 
   function resetAll(): void {
-    setDraft(draftFromSettings(undefined, imageDefault))
+    setDraft(draftFromSettings(undefined, imageDefault, audioDefault, videoDefault))
     setCustom('')
     setMaxText('')
     setPrices(costText(null))
@@ -234,14 +277,13 @@ export function ModelSettingsModal({
     setDraft((d) => ({ ...d, contextWindow: digits === '' ? null : Number(digits) }))
   }
 
-  function rowToggle(event: MouseEvent<HTMLDivElement>, apply: () => void): void {
-    if ((event.target as HTMLElement).closest('.toggle') !== null) return
-    apply()
-  }
-
   const effective = draft.contextWindow ?? fallbackContextWindow
   const ctxOver = draft.contextWindow !== null
   const wireOver = draft.wireOverride !== null
+  const wire = draft.wireOverride ?? providerWire
+  // On the Responses API the daemon never turns video on by itself, so a
+  // default resolved for another API does not carry over to it.
+  const videoOn = draft.videoInput && (draft.videoTouched || wire !== 'responses')
   const isPreset = CONTEXT_PRESETS.some((p) => p.value === draft.contextWindow)
   const aliasError = aliasProblem(draft.alias.trim(), model, takenNames)
   const maxOver = draft.maxOutput !== null
@@ -249,7 +291,7 @@ export function ModelSettingsModal({
   const priceErrors = costOver ? COST_LEGS.filter((leg) => priceProblem(prices[leg.key]) !== null) : []
   const saveDisabled = busy || aliasError !== null || priceErrors.length > 0 || (draft.effortsOverride && draft.efforts.size === 0)
   const nothingToReset = draft.alias === '' && !ctxOver && !maxOver && maxText === '' && !costOver &&
-    !draft.imageTouched && !draft.effortsOverride && !wireOver
+    !draft.imageTouched && !draft.audioTouched && !draft.videoTouched && !draft.effortsOverride && !wireOver
 
   return (
     <Dialog
@@ -295,24 +337,30 @@ export function ModelSettingsModal({
             </div>
           </DialogSection>
           <DialogSection label="Input">
-            <div
-              className="msm-row msm-row--click"
-              onClick={(event) =>
-                rowToggle(event, () => setDraft((d) => ({ ...d, imageTouched: true, imageInput: !d.imageInput })))
-              }
-            >
-              <span>
-                <span className="msm-row-name">Image input</span>
-              </span>
-              <span className="msm-row-right">
-                <Toggle
-                  checked={draft.imageInput}
-                  onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
-                  label="Image input"
-                  visuallyHidden
+            <InputRow
+              label="Image input"
+              checked={draft.imageInput}
+              onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
+            />
+            {carriesMedia(wire) ? (
+              <>
+                <InputRow
+                  label="Audio input"
+                  checked={draft.audioInput}
+                  onChange={(audioInput) => setDraft((d) => ({ ...d, audioTouched: true, audioInput }))}
                 />
-              </span>
-            </div>
+                <InputRow
+                  label="Video input"
+                  checked={videoOn}
+                  onChange={(videoInput) => setDraft((d) => ({ ...d, videoTouched: true, videoInput }))}
+                />
+                {wire === 'responses' && videoOn ? (
+                  <p className="msm-note">
+                    The model will ask the client for frames through the video_read tool. Turn this on only if the upstream supports that tool.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
           </DialogSection>
           <DialogSection label="Context window" meta={<>
                 <span className="msm-tag num">{ctxOver ? 'custom' : 'default'}</span>
@@ -497,7 +545,7 @@ export function ModelSettingsModal({
             <DialogSection label="API" meta={<>
                   <span className="msm-tag num">{wireOver ? 'custom' : 'default'}</span>
                   <span className="msm-k">Effective</span>
-                  <span className="msm-v num">{wireLabel(draft.wireOverride ?? providerWire)}</span>
+                  <span className="msm-v num">{wireLabel(wire)}</span>
                 </>}>
               <div className={'msm-ctx' + (wireOver ? ' msm-ctx--over' : '')}>
                 <div
@@ -517,15 +565,15 @@ export function ModelSettingsModal({
                   </span>
                 </div>
                 <div className="seg seg--wrap" role="group" aria-label="API">
-                  {OVERRIDE_WIRES.map((wire) => (
+                  {OVERRIDE_WIRES.map((option) => (
                     <button
-                      key={wire.value}
+                      key={option.value}
                       type="button"
                       className="seg-btn"
-                      aria-pressed={draft.wireOverride === wire.value}
-                      onClick={() => setDraft((d) => ({ ...d, wireOverride: wire.value }))}
+                      aria-pressed={draft.wireOverride === option.value}
+                      onClick={() => setDraft((d) => ({ ...d, wireOverride: option.value }))}
                     >
-                      {wire.label}
+                      {option.label}
                     </button>
                   ))}
                 </div>
