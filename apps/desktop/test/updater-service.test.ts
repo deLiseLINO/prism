@@ -108,7 +108,7 @@ describe('UpdaterService', () => {
     service.setRcChannel(true)
     expect(fake.channel).toBe('rc')
     expect(fake.allowPrerelease).toBe(true)
-    expect(fake.allowDowngrade).toBe(true)
+    expect(fake.allowDowngrade).toBe(false)
     service.setRcChannel(false)
     expect(fake.channel).toBe('latest')
     expect(fake.allowPrerelease).toBe(false)

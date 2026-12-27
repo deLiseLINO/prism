@@ -1,7 +1,7 @@
 {
   "name": "@prism/desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "main": "dist/main/index.js",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p renderer/tsconfig.json",
@@ -15,12 +15,14 @@
     "@prism/contracts": "*",
     "electron-updater": "^6.8.9",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "semver": "^6.3.2"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@types/semver": "^6.2.7",
     "electron": "38.8.6",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.25.0",

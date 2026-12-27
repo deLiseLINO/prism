@@ -4,7 +4,7 @@ import { arch, release, type } from 'node:os'
 import { join } from 'node:path'
 import type { DaemonStatus, ReportContext, ReportSnapshot, ReportTarget } from '@prism/contracts'
 
-const ISSUE_REPO = 'deLiseLINO/prism'
+export const REPO_URL = 'https://github.com/deLiseLINO/prism'
 const BODY_LIMIT = 6_000
 const WINDOW_LOG_LIMIT = 64 * 1024
 
@@ -72,7 +72,7 @@ export function buildSnapshot(source: ReportSource, title: string, detail: strin
 }
 
 export function issueUrl(title: string, body: string): string {
-  const url = new URL(`https://github.com/${ISSUE_REPO}/issues/new`)
+  const url = new URL(`${REPO_URL}/issues/new`)
   url.searchParams.set('title', title)
   url.searchParams.set('body', body)
   return url.toString()
