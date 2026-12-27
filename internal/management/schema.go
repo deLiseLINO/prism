@@ -105,6 +105,7 @@ type ListedModel struct {
 	Image         *bool
 	Audio         *bool
 	Video         *bool
+	VideoRead     bool
 	Kind          config.ModelKind
 }
 

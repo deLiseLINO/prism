@@ -83,6 +83,7 @@ func parseOpenAIModel(raw json.RawMessage) (listedModel, bool) {
 		Input               json.RawMessage `json:"input"`
 		InputModalities     json.RawMessage `json:"input_modalities"`
 		OutputModalities    json.RawMessage `json:"output_modalities"`
+		SupportsVideoRead   json.RawMessage `json:"supports_video_read"`
 		Architecture        json.RawMessage `json:"architecture"`
 	}
 	if err := json.Unmarshal(raw, &row); err != nil || row.ID == "" {
@@ -96,6 +97,7 @@ func parseOpenAIModel(raw json.RawMessage) (listedModel, bool) {
 		Image:         openAIInput("image", row.Input, row.InputModalities, archInput),
 		Audio:         openAIInput("audio", row.Input, row.InputModalities, archInput),
 		Video:         openAIInput("video", row.Input, row.InputModalities, archInput),
+		VideoRead:     string(row.SupportsVideoRead) == "true",
 		Kind:          openAIKind(row.OutputModalities, archOutput),
 	}, true
 }
