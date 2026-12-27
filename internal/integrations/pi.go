@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,15 +15,20 @@ const piPrismApi = "openai-completions"
 // validator requires, the thinking-level map its effort picker reads, and
 // token budgets clamped to a known context window.
 func RenderPiLeaf(port int, models []Model, leafIndent int) string {
+	return renderPiProvider(sharedProvider, OmpProviderSpec{BaseURL: ProviderBaseUrl(port), API: piPrismApi, APIKey: piPrismApiKey, Models: chatModels(models)}, leafIndent)
+}
+
+func renderPiProvider(name string, spec OmpProviderSpec, leafIndent int) string {
+	models := spec.Models
 	pad := strings.Repeat(" ", leafIndent)
 	inner := strings.Repeat(" ", leafIndent+2)
 	item := strings.Repeat(" ", leafIndent+4)
 	field := strings.Repeat(" ", leafIndent+6)
 	lines := []string{
-		pad + `"prism": {`,
-		inner + `"baseUrl": ` + jsonString(ProviderBaseUrl(port)) + `,`,
-		inner + `"api": ` + jsonString(piPrismApi) + `,`,
-		inner + `"apiKey": ` + jsonString(piPrismApiKey) + `,`,
+		pad + jsonString(name) + `: {`,
+		inner + `"baseUrl": ` + jsonString(spec.BaseURL) + `,`,
+		inner + `"api": ` + jsonString(spec.API) + `,`,
+		inner + `"apiKey": ` + jsonString(piLiteral(spec.APIKey)) + `,`,
 	}
 	if len(models) == 0 {
 		lines = append(lines, inner+`"models": []`)
@@ -37,8 +43,18 @@ func RenderPiLeaf(port int, models []Model, leafIndent int) string {
 				item+`{`,
 				field+`"id": `+jsonString(model.ID)+`,`,
 				field+`"name": `+jsonString(model.Name)+`,`,
-				field+`"input": [`,
 			)
+			if model.API != "" && model.API != spec.API {
+				lines = append(lines, field+`"api": `+jsonString(model.API)+`,`)
+			}
+			if model.API == apiMessages {
+				// pi appends /v1/messages to the base url itself.
+				lines = append(lines, field+`"baseUrl": `+jsonString(strings.TrimSuffix(spec.BaseURL, "/v1"))+`,`)
+				if !model.ThinkingBudget {
+					lines = append(lines, field+`"compat": { "forceAdaptiveThinking": true },`)
+				}
+			}
+			lines = append(lines, field+`"input": [`)
 			inputs := []string{field + `  "text"`}
 			if model.ImageInput {
 				inputs = append(inputs, field+`  "image"`)
@@ -83,6 +99,52 @@ func RenderPiLeaf(port int, models []Model, leafIndent int) string {
 	return strings.Join(lines, "\n")
 }
 
+// chatModels drops the per-model api: pi calls every model of the daemon
+// over chat completions.
+func chatModels(models []Model) []Model {
+	out := slices.Clone(models)
+	for i := range out {
+		out[i].API = ""
+	}
+	return out
+}
+
+// piLiteral escapes a value pi would otherwise expand: $NAME reads the
+// environment and a leading ! runs a command.
+func piLiteral(value string) string {
+	value = strings.ReplaceAll(value, "$", "$$")
+	if strings.HasPrefix(value, "!") {
+		value = "$" + value
+	}
+	return value
+}
+
+func (p *PiIntegration) providerConfig(path, scope string) providerConfig {
+	const label = "models.json"
+	return providerConfig{
+		io: p.io, path: path, scope: scope,
+		providers: func(text string) ([]string, string) { return jsonProviderNames(text, label, "providers") },
+		upsert: func(text, name string, provider LayoutProvider) ConfigTransform {
+			return fromJSONPatch(UpsertJSONBlockLeaf(text, "providers", name, label, func(indent int) string {
+				spec := provider.spec(p.port)
+				if provider.Upstream == nil {
+					spec.Models = chatModels(spec.Models)
+				}
+				return renderPiProvider(name, spec, indent)
+			}))
+		},
+		remove: func(text, name string) ConfigTransform {
+			return fromJSONPatch(RemoveJSONBlockLeaf(text, "providers", name, label))
+		},
+		endpoint: func(text, name string) *string {
+			return ReadJSONBlockLeaf(text, "providers", name, label, "baseUrl").Endpoint
+		},
+		refs: func() ([]refFile, error) {
+			return []refFile{{path: filepath.Join(filepath.Dir(path), "settings.json"), convert: convertPiRefs}}, nil
+		},
+	}
+}
+
 func piTransform(port int, models []Model) func(current string) ConfigTransform {
 	return func(current string) ConfigTransform {
 		result := UpsertJSONBlockLeaf(current, "providers", "prism", "models.json", func(leafIndent int) string {
@@ -110,10 +172,13 @@ func piManagedRead(content string) ManagedRead {
 }
 
 type PiOptions struct {
-	Port              int
-	Models            []Model
-	ModelsSource      func() []Model
-	AgentDir          string
+	Port         int
+	Models       []Model
+	ModelsSource func() []Model
+	AgentDir     string
+	// LayoutSource tells how the config presents the providers; nil keeps
+	// the shared one.
+	LayoutSource      func() Layout
 	ConfigPath        string
 	Env               Env
 	Home              string
@@ -126,6 +191,7 @@ type PiIntegration struct {
 	port       int
 	models     []Model
 	modelsSrc  func() []Model
+	layout     func() Layout
 	io         FileIO
 	configPath string
 	env        Env
@@ -149,7 +215,7 @@ func (p *PiIntegration) paths() (agentDir string, configPath string, err error) 
 }
 
 func NewPi(options PiOptions) *PiIntegration {
-	return &PiIntegration{id: Pi, port: options.Port, models: options.Models, modelsSrc: options.ModelsSource, io: withLocalIO(options.IO), configPath: options.ConfigPath, env: options.Env, home: options.Home}
+	return &PiIntegration{id: Pi, port: options.Port, models: options.Models, modelsSrc: options.ModelsSource, layout: options.LayoutSource, io: withLocalIO(options.IO), configPath: options.ConfigPath, env: options.Env, home: options.Home}
 }
 
 func (p *PiIntegration) ID() ID { return p.id }
@@ -169,21 +235,7 @@ func (p *PiIntegration) applyWith(force bool) ApplyResult {
 	}
 	unlock := lockMutation(configPath)
 	defer unlock()
-	transform := piTransform(p.port, models)
-	if force {
-		if err := inspectJournal(p.io, configPath, nil); err != nil {
-			refusal := recoveryRefusal("pi apply", err)
-			if refusal.Conflict != ConflictJournal {
-				return ToApplyResult(p.id, refusal)
-			}
-			outcome, err := recoverRestorationUnlocked(p.io, configPath, nil, nil, transform, nil, false)
-			return ToApplyResult(p.id, withRecoveryBackups(outcome, outcome, "pi apply", err))
-		}
-	}
-	outcome, err := applyRestorationUnlocked(p.io, configPath, transform, nil, false, nil)
-	if err != nil {
-		return ToApplyResult(p.id, recoveryRefusal("pi apply", err))
-	}
+	outcome := p.providerConfig(configPath, "pi apply").apply(layoutFrom(p.layout), piTransform(p.port, models), force, false)
 	return ToApplyResult(p.id, outcome)
 }
 
@@ -206,6 +258,9 @@ func (p *PiIntegration) Status() Status {
 		if !ok {
 			return ManagedRead{Kind: ManagedAbsent}
 		}
+		if read, ok := p.providerConfig(path, "pi status").managed(content); ok {
+			return read
+		}
 		return piManagedRead(content)
 	}, ProviderBaseUrl(p.port))
 }
@@ -221,21 +276,7 @@ func (p *PiIntegration) rollbackWith(force bool) ApplyResult {
 	}
 	unlock := lockMutation(configPath)
 	defer unlock()
-	transform := piRollbackTransform()
-	if force {
-		if err := inspectJournal(p.io, configPath, nil); err != nil {
-			refusal := recoveryRefusal("pi rollback", err)
-			if refusal.Conflict != ConflictJournal {
-				return ToRollbackResult(p.id, refusal)
-			}
-			outcome, err := recoverRestorationUnlocked(p.io, configPath, nil, nil, transform, nil, true)
-			return ToRollbackResult(p.id, withRecoveryBackups(outcome, outcome, "pi rollback", err))
-		}
-	}
-	outcome, err := rollbackRestorationUnlocked(p.io, configPath, transform)
-	if err != nil {
-		return ToRollbackResult(p.id, recoveryRefusal("pi rollback", err))
-	}
+	outcome := p.providerConfig(configPath, "pi rollback").rollback(piRollbackTransform(), force)
 	return ToRollbackResult(p.id, outcome)
 }
 

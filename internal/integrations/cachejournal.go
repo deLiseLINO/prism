@@ -28,9 +28,7 @@ func mergeJournalFile(f journalFile, current fileState) (fileState, error) {
 		return f.Original, nil
 	}
 	if base := filepath.Base(f.Path); base == "models.yml" || base == "models.yaml" {
-		if adopted, ok := adoptWrittenLeaf(f.Written.Text, current.Text); ok {
-			current.Text = adopted
-		}
+		current.Text = adoptWrittenLeaves(f.Original.Text, f.Written.Text, current.Text)
 	}
 	if FindFencedRegion(f.Written.Text, GrokFence).Kind == FencedFound && FindFencedRegion(current.Text, GrokFence).Kind == FencedFound {
 		f.Written.Text, _ = removePrismLegacyTables(f.Written.Text, GrokFence)

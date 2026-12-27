@@ -1,0 +1,132 @@
+package daemon
+
+import (
+	"log"
+	"maps"
+	"slices"
+
+	"github.com/deLiseLINO/prism/internal/config"
+	"github.com/deLiseLINO/prism/internal/integrations"
+	"github.com/deLiseLINO/prism/internal/providers/anthropic"
+	"github.com/deLiseLINO/prism/internal/providers/gemini"
+	"github.com/deLiseLINO/prism/internal/providers/openaierr"
+)
+
+// integrationLayout tells the client integrations how to present the
+// providers, following the experimental flags. key reads the API key of a
+// custom provider.
+func integrationLayout(m *config.Manager, key func(id, ref string) (string, error)) func() integrations.Layout {
+	return func() integrations.Layout {
+		d := m.Get().Config
+		direct := d.Experimental[config.FlagDirectProviders]
+		if !direct && !d.Experimental[config.FlagSplitProviders] {
+			return integrations.Layout{}
+		}
+		out := integrations.Layout{Split: true, Renames: map[string]string{}}
+		for _, r := range d.ProviderRenames {
+			for from, to := range out.Renames {
+				if to == r.From {
+					out.Renames[from] = r.To
+				}
+			}
+			out.Renames[r.From] = r.To
+		}
+		for _, id := range slices.Sorted(maps.Keys(d.Providers)) {
+			p := d.Providers[id]
+			if !p.IsEnabled() {
+				continue
+			}
+			delete(out.Renames, id)
+			var up *integrations.Upstream
+			if direct {
+				up = directUpstream(d, id, key)
+			}
+			entry := layoutProvider(d, id, up)
+			if len(entry.Models)+len(entry.Images) > 0 {
+				out.Providers = append(out.Providers, entry)
+			}
+		}
+		return out
+	}
+}
+
+func layoutProvider(d config.Document, id string, up *integrations.Upstream) integrations.LayoutProvider {
+	p := d.Providers[id]
+	out := integrations.LayoutProvider{ID: id, Upstream: up}
+	sidecar := up == nil && d.VisionSidecarActive()
+	for _, model := range p.Models {
+		if slices.Contains(p.DisabledModels, model) {
+			continue
+		}
+		entry := integrations.Model{ID: p.ExposedName(model), Name: p.ExposedName(model)}
+		if up != nil {
+			entry.ID = model
+		}
+		if d.ImageModel(id, model) {
+			out.Images = append(out.Images, entry)
+			continue
+		}
+		efforts := d.ResolveReasoningEfforts(id, model)
+		entry.ContextWindow = d.ResolveContextWindow(id, model)
+		entry.MaxOutputTokens = d.ResolveMaxOutput(id, model)
+		entry.ImageInput = sidecar || d.ResolveImageInput(id, model)
+		entry.ReasoningEfforts = efforts
+		entry.DefaultReasoningEffort = config.DefaultReasoningEffort(efforts)
+		entry.Cost = integrationCost(d.ResolveCost(id, model))
+		wire := d.ResolveWire(id, model)
+		switch {
+		case up != nil:
+			entry.API, _ = upstreamAPI(wire, p.BaseURL)
+			named, budget := d.MessagesThinking(model)
+			entry.ThinkingBudget = wire == config.WireAnthropicMessages && !named && budget != nil
+		case wire == config.WireAnthropicMessages:
+			entry.API = "anthropic-messages"
+		}
+		out.Models = append(out.Models, entry)
+	}
+	return out
+}
+
+// directUpstream is the address a client can call instead of the daemon. It
+// is nil for a provider that needs the daemon: a login provider, whose
+// tokens the daemon renews, and one whose models live under several roots.
+func directUpstream(d config.Document, id string, key func(id, ref string) (string, error)) *integrations.Upstream {
+	p := d.Providers[id]
+	if !p.Wire.Custom() || p.BaseURL == "" {
+		return nil
+	}
+	api, base := upstreamAPI(p.Wire, p.BaseURL)
+	for _, model := range p.Models {
+		if slices.Contains(p.DisabledModels, model) {
+			continue
+		}
+		if _, other := upstreamAPI(d.ResolveWire(id, model), p.BaseURL); other != base {
+			return nil
+		}
+	}
+	secret := ""
+	if p.APIKeyRef != "" {
+		var err error
+		if secret, err = key(id, p.APIKeyRef); err != nil {
+			log.Printf("prism: provider %s stays behind the daemon: read API key: %v", id, err)
+			return nil
+		}
+	}
+	if secret == "" {
+		// Clients reject a provider without a key; an open upstream ignores it.
+		secret = "none"
+	}
+	return &integrations.Upstream{BaseURL: base, APIKey: secret, API: api}
+}
+
+func upstreamAPI(wire config.Wire, base string) (api, root string) {
+	switch wire {
+	case config.WireAnthropicMessages:
+		return "anthropic-messages", anthropic.APIBase(base)
+	case config.WireGoogle:
+		return "google-generative-ai", gemini.APIBase(base)
+	case config.WireOpenAIResponses:
+		return "openai-responses", openaierr.APIBase(base)
+	}
+	return "openai-completions", openaierr.APIBase(base)
+}
