@@ -19,7 +19,7 @@ func mediaModels(prefix, chat, responses string) []Model {
 
 // ompMediaModels is the models list omp must get. The chat model gets the
 // inputs alone, the one without media stays as it was, and only the Responses
-// model with video offers video_read.
+// model with video offers video_read. The name always carries the provider.
 func ompMediaModels(prefix string) string {
 	const thinking = `        reasoning: true
         thinking:
@@ -29,25 +29,25 @@ func ompMediaModels(prefix string) string {
           defaultLevel: high`
 	return strings.NewReplacer("@", prefix, "        $thinking", thinking).Replace(`    models:
       - id: @chat
-        name: @chat
+        name: gw/chat
         input:
           - text
           - audio
           - video
         $thinking
       - id: @plain
-        name: @plain
+        name: gw/plain
         input:
           - text
         $thinking
       - id: @sound
-        name: @sound
+        name: gw/sound
         input:
           - text
           - audio
         $thinking
       - id: @tool
-        name: @tool
+        name: gw/tool
         api: openai-responses
         input:
           - text
@@ -68,7 +68,7 @@ func TestOmpMediaModels(t *testing.T) {
 		return "  " + name + ":\n    baseUrl: " + base + "\n    api: openai-completions\n    apiKey: " + key + "\n    auth: apiKey\n"
 	}
 	loopback := "http://127.0.0.1:" + itoa(testPort)
-	directModels := strings.NewReplacer("name: plain\n", "name: plain\n        api: openai-responses\n", "name: sound\n", "name: sound\n        api: openai-responses\n").Replace(ompMediaModels(""))
+	directModels := strings.NewReplacer("name: gw/plain\n", "name: gw/plain\n        api: openai-responses\n", "name: gw/sound\n", "name: gw/sound\n        api: openai-responses\n").Replace(ompMediaModels(""))
 	for _, c := range []struct {
 		name   string
 		layout Layout

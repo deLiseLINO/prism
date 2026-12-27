@@ -1,6 +1,9 @@
 package integrations
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"slices"
+)
 
 const ompPrismApiKey = "prism-loopback"
 const ompPrismApi = "openai-completions"
@@ -123,7 +126,7 @@ func ompProviderConfig(io FileIO, modelsPath, scope string, port int) providerCo
 		io: io, path: modelsPath, scope: scope,
 		providers: func(text string) ([]string, string) { return yamlProviderNames(text, label) },
 		upsert: func(text, name string, p LayoutProvider) ConfigTransform {
-			return fromYamlPatch(UpsertProviderLeaf(text, name, p.spec(port)))
+			return fromYamlPatch(UpsertProviderLeaf(text, name, ompSplitSpec(p, port)))
 		},
 		remove: func(text, name string) ConfigTransform { return fromYamlPatch(RemoveProviderLeaf(text, name)) },
 		endpoint: func(text, name string) *string {
@@ -137,6 +140,21 @@ func ompProviderConfig(io FileIO, modelsPath, scope string, port int) providerCo
 			return files, err
 		},
 	}
+}
+
+// ompSplitSpec puts the provider in each model's name: omp's model picker
+// lists names only, so the same model of two providers would look alike.
+func ompSplitSpec(p LayoutProvider, port int) OmpProviderSpec {
+	spec := p.spec(port)
+	spec.Models = slices.Clone(spec.Models)
+	for i := range spec.Models {
+		spec.Models[i].Name = p.ID + "/" + spec.Models[i].Name
+	}
+	spec.ImageModels = slices.Clone(spec.ImageModels)
+	for i := range spec.ImageModels {
+		spec.ImageModels[i].Name = p.ID + "/" + spec.ImageModels[i].Name
+	}
+	return spec
 }
 
 func StripOmpConfig(io FileIO, modelsPath string) WriteOutcome {
