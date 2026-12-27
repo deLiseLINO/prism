@@ -1046,13 +1046,14 @@ func (g *Ingress) partToContent(part map[string]any, path string) (canon.Content
 }
 
 func audioFrom(part map[string]any) (canon.AudioContent, error) {
-	if format, _ := part["format"].(map[string]any); format["type"] == "audio/pcm" {
-		return canon.AudioContent{}, fmt.Errorf("raw PCM is not supported, send the sound as WAV")
-	}
 	url, _ := part["audio_url"].(string)
 	mimeType, payload, err := dataurl.Split(url)
 	if err != nil {
 		return canon.AudioContent{}, err
+	}
+	format, _ := part["format"].(map[string]any)
+	if format["type"] == "audio/pcm" || strings.HasPrefix(mimeType, "audio/pcm") {
+		return canon.AudioContent{}, fmt.Errorf("raw PCM is not supported, send the sound as WAV")
 	}
 	return canon.AudioContent{MIMEType: mimeType, Data: payload}, nil
 }
