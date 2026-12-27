@@ -806,10 +806,14 @@ p, .note, .lrow__sub, .banner__detail, .confirm__detail, .empty__body { text-wra
 /* Model settings content */
 .msm-k { font-size: 12px; font-weight: 500; color: var(--fg-muted); }
 .msm-v { font-family: var(--font-mono); font-size: 12px; color: var(--fg-muted); }
-.msm-tag { font-size: 11px; font-weight: 500; padding: 0 7px; line-height: 18px; border-radius: 999px; color: var(--fg-subtle); border: 1px solid var(--border); }
-.msm-ctx--over .msm-tag, .msm-rea--over .msm-tag { color: var(--color-text-accent, var(--accent)); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-.msm-row, .msm-override { display: flex; align-items: center; gap: 12px; padding: 8px 12px; margin: 0 -12px; border-radius: 10px; transition: background-color var(--dur) var(--ease); }
-.msm-row:hover, .msm-override:hover { background: var(--row-hover); }
+.msm-inputs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.msm-input.toggle { display: flex; justify-content: space-between; gap: 8px; height: 36px; padding: 0 10px 0 12px; transition: background-color var(--dur) var(--ease); }
+.msm-input + .msm-input { border-left: 1px solid var(--border); }
+.msm-input:hover { background: var(--row-hover); }
+.msm-input__name { font-size: 13px; font-weight: 500; color: var(--fg-muted); }
+.msm-input:has(input:checked) .msm-input__name { color: var(--fg); }
+.msm-override { display: flex; align-items: center; gap: 12px; padding: 8px 12px; margin: 0 -12px; border-radius: 10px; transition: background-color var(--dur) var(--ease); }
+.msm-override:hover { background: var(--row-hover); }
 .msm-row--click { cursor: pointer; }
 .msm-row-name { display: block; font-size: 13px; font-weight: 500; }
 .msm-row-right { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }

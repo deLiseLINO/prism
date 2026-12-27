@@ -151,20 +151,18 @@ function rowToggle(event: MouseEvent<HTMLDivElement>, apply: () => void): void {
   apply()
 }
 
-function InputRow({ label, checked, onChange }: {
+function InputSwitch({ label, checked, onChange, title }: {
   readonly label: string
   readonly checked: boolean
   readonly onChange: (checked: boolean) => void
+  readonly title?: string
 }): JSX.Element {
   return (
-    <div className="msm-row msm-row--click" onClick={(event) => rowToggle(event, () => onChange(!checked))}>
-      <span>
-        <span className="msm-row-name">{label}</span>
-      </span>
-      <span className="msm-row-right">
-        <Toggle checked={checked} onChange={onChange} label={label} visuallyHidden />
-      </span>
-    </div>
+    <label className="toggle toggle--icon-only msm-input" title={title}>
+      <span className="msm-input__name">{label}</span>
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span className="toggle__track" aria-hidden="true" />
+    </label>
   )
 }
 
@@ -277,7 +275,6 @@ export function ModelSettingsModal({
     setDraft((d) => ({ ...d, contextWindow: digits === '' ? null : Number(digits) }))
   }
 
-  const effective = draft.contextWindow ?? fallbackContextWindow
   const ctxOver = draft.contextWindow !== null
   const wireOver = draft.wireOverride !== null
   const wire = draft.wireOverride ?? providerWire
@@ -297,7 +294,7 @@ export function ModelSettingsModal({
     <Dialog
       label={isNew ? 'New model ' + model : 'Model settings ' + model}
       title={<span className="num">{model}</span>}
-      subtitle={<span className="badge badge--muted">{providerId}</span>}
+      subtitle={<span className="msm-suffix">{providerId}</span>}
       onClose={onCancel}
       error={error && <p className="msm-note msm-error" role="alert">{error.message}</p>}
       footer={
@@ -315,7 +312,7 @@ export function ModelSettingsModal({
         </>
       }
     >
-          <DialogSection label="Name" meta={<span className="msm-tag num">{draft.alias.trim() === '' ? 'default' : 'alias'}</span>}>
+          <DialogSection label="Name">
             <div className="msm-ctx msm-ctx--over">
               <div className="msm-custom">
                 <span className="msm-custom-k">Alias</span>
@@ -337,36 +334,30 @@ export function ModelSettingsModal({
             </div>
           </DialogSection>
           <DialogSection label="Input">
-            <InputRow
-              label="Image input"
-              checked={draft.imageInput}
-              onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
-            />
-            {carriesMedia(wire) ? (
-              <>
-                <InputRow
-                  label="Audio input"
-                  checked={draft.audioInput}
-                  onChange={(audioInput) => setDraft((d) => ({ ...d, audioTouched: true, audioInput }))}
-                />
-                <InputRow
-                  label="Video input"
-                  checked={videoOn}
-                  onChange={(videoInput) => setDraft((d) => ({ ...d, videoTouched: true, videoInput }))}
-                />
-                {wire === 'responses' && videoOn ? (
-                  <p className="msm-note">
-                    The model will ask the client for frames through the video_read tool. Turn this on only if the upstream supports that tool.
-                  </p>
-                ) : null}
-              </>
-            ) : null}
+            <div className="msm-inputs" role="group" aria-label="Input">
+              <InputSwitch
+                label="Image"
+                checked={draft.imageInput}
+                onChange={(imageInput) => setDraft((d) => ({ ...d, imageTouched: true, imageInput }))}
+              />
+              {carriesMedia(wire) ? (
+                <>
+                  <InputSwitch
+                    label="Audio"
+                    checked={draft.audioInput}
+                    onChange={(audioInput) => setDraft((d) => ({ ...d, audioTouched: true, audioInput }))}
+                  />
+                  <InputSwitch
+                    label="Video"
+                    checked={videoOn}
+                    onChange={(videoInput) => setDraft((d) => ({ ...d, videoTouched: true, videoInput }))}
+                    title={wire === 'responses' ? 'Needs a provider that supports the video_read tool' : undefined}
+                  />
+                </>
+              ) : null}
+            </div>
           </DialogSection>
-          <DialogSection label="Context window" meta={<>
-                <span className="msm-tag num">{ctxOver ? 'custom' : 'default'}</span>
-                <span className="msm-k">Effective</span>
-                <span className="msm-v num">{fmt(effective)}</span>
-              </>}>
+          <DialogSection label="Context window">
             <div className={'msm-ctx' + (ctxOver ? ' msm-ctx--over' : '')}>
               <div
                 className="msm-override msm-row--click"
@@ -409,19 +400,12 @@ export function ModelSettingsModal({
                 />
                 <span className="msm-suffix">tokens</span>
               </div>
-              <p className="msm-note">
-                Effective <b className="num">{fmt(effective)} tokens</b>
-                {ctxOver
-                  ? ' · applies to this model'
-                  : ` · ${contextCaption(contextSource, fallbackContextWindow)}`}
-              </p>
+              {!ctxOver ? (
+                <p className="msm-note">{contextCaption(contextSource, fallbackContextWindow)}</p>
+              ) : null}
             </div>
           </DialogSection>
-          <DialogSection label="Max output" meta={<>
-                <span className="msm-tag num">{maxOver ? 'custom' : 'default'}</span>
-                <span className="msm-k">Effective</span>
-                <span className="msm-v num">{maxOver ? fmt(draft.maxOutput ?? 0) : fallbackMaxOutput > 0 ? fmt(fallbackMaxOutput) : 'unknown'}</span>
-              </>}>
+          <DialogSection label="Max output">
             <div className={'msm-ctx' + (maxOver ? ' msm-ctx--over' : '')}>
               <div
                 className="msm-override msm-row--click"
@@ -451,10 +435,7 @@ export function ModelSettingsModal({
               ) : null}
             </div>
           </DialogSection>
-          <DialogSection label="Pricing" meta={<>
-                <span className="msm-tag num">{costOver ? 'custom' : 'default'}</span>
-                <span className="msm-k">USD / 1M tokens</span>
-              </>}>
+          <DialogSection label="Pricing" meta={<span className="msm-k">USD / 1M tokens</span>}>
             <div className={'msm-ctx' + (costOver ? ' msm-ctx--over' : '')}>
               <div
                 className="msm-override msm-row--click"
@@ -542,11 +523,7 @@ export function ModelSettingsModal({
             </div>
           </DialogSection>
           {isOverridableWire(providerWire) ? (
-            <DialogSection label="API" meta={<>
-                  <span className="msm-tag num">{wireOver ? 'custom' : 'default'}</span>
-                  <span className="msm-k">Effective</span>
-                  <span className="msm-v num">{wireLabel(wire)}</span>
-                </>}>
+            <DialogSection label="API" meta={<span className="msm-v num">{wireLabel(wire)}</span>}>
               <div className={'msm-ctx' + (wireOver ? ' msm-ctx--over' : '')}>
                 <div
                   className="msm-override msm-row--click"
