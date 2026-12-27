@@ -1,19 +1,32 @@
+// Package webui serves the browser version of the desktop app.
 package webui
 
 import (
+	"embed"
+	"io/fs"
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 )
 
+// bundle holds the page that apps/desktop/build-webui.mjs writes before the
+// binary is compiled. A plain `go build` or `go install` finds it empty.
+//
+//go:embed all:bundle
+var bundle embed.FS
+
 type Handler struct {
-	root string
+	files fs.FS
 }
 
-func New(dir string) *Handler {
-	return &Handler{root: filepath.Clean(dir)}
+func New(files fs.FS) *Handler {
+	return &Handler{files: files}
+}
+
+// Embedded serves the page compiled into the binary.
+func Embedded() *Handler {
+	files, _ := fs.Sub(bundle, "bundle")
+	return New(files)
 }
 
 const indexPage = "index.html"
@@ -41,21 +54,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "prism webui: invalid path", http.StatusBadRequest)
 		return
 	}
-	if !h.serve(w, r, filepath.Join(h.root, filepath.FromSlash(rel))) {
-		if !h.serve(w, r, filepath.Join(h.root, indexPage)) {
-			http.Error(w, "prism webui: bundle missing", http.StatusNotFound)
-		}
+	if !h.serve(w, r, rel) && !h.serve(w, r, indexPage) {
+		http.Error(w, "This prism binary was built without the web page. Release archives, Homebrew and the desktop app include it.", http.StatusNotFound)
 	}
 }
 
-func (h *Handler) serve(w http.ResponseWriter, r *http.Request, full string) bool {
-	info, err := os.Stat(full)
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, name string) bool {
+	info, err := fs.Stat(h.files, name)
 	if err != nil || info.IsDir() {
 		return false
 	}
-	if ctype := contentTypes[filepath.Ext(full)]; ctype != "" {
+	if ctype := contentTypes[path.Ext(name)]; ctype != "" {
 		w.Header().Set("Content-Type", ctype)
 	}
-	http.ServeFile(w, r, full)
+	http.ServeFileFS(w, r, h.files, name)
 	return true
 }

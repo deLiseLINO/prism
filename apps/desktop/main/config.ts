@@ -7,14 +7,12 @@ export const PRISM_DAEMON_CONFIG_ENV = 'PRISM_DAEMON_CONFIG'
 export const PRISM_RENDERER_URL_ENV = 'PRISM_RENDERER_URL'
 export const PRISM_HEADLESS_ENV = 'PRISM_HEADLESS'
 export const PRISM_USER_DATA_ENV = 'PRISM_USER_DATA'
-export const PRISM_WEBUI_DIR_ENV = 'PRISM_WEBUI_DIR'
 
 export interface DesktopConfig {
   readonly port: number
   readonly headless: boolean
   readonly userDataPath: string | null
   readonly daemonConfigPath: string | null
-  readonly webuiDir: string | null
 }
 
 const AUTO_PORT_MIN = 10201
@@ -26,7 +24,6 @@ export async function loadDesktopConfig(env: NodeJS.ProcessEnv = process.env): P
     daemonConfigPath: parseOptionalPath(env[PRISM_DAEMON_CONFIG_ENV]),
     headless: parseHeadless(env[PRISM_HEADLESS_ENV]),
     userDataPath: parseOptionalPath(env[PRISM_USER_DATA_ENV]),
-    webuiDir: parseOptionalPath(env[PRISM_WEBUI_DIR_ENV]),
   }
 }
 

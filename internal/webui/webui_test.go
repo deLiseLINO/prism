@@ -3,25 +3,18 @@ package webui
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
-func writeBundle(t *testing.T, files map[string]string) string {
+func writeBundle(t *testing.T, files map[string]string) fstest.MapFS {
 	t.Helper()
-	dir := t.TempDir()
+	bundle := fstest.MapFS{}
 	for name, content := range files {
-		full := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
+		bundle[name] = &fstest.MapFile{Data: []byte(content)}
 	}
-	return dir
+	return bundle
 }
 
 func TestServesIndexAndAssets(t *testing.T) {
@@ -107,7 +100,7 @@ func TestPostRejected(t *testing.T) {
 }
 
 func TestMissingBundleIs404(t *testing.T) {
-	h := http.StripPrefix("/ui", New(t.TempDir()))
+	h := http.StripPrefix("/ui", New(fstest.MapFS{}))
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/", nil))

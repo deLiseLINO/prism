@@ -4,7 +4,6 @@ import type * as health from '../main/daemon/health'
 const runCliMock = vi.hoisted(() => vi.fn())
 const locateMock = vi.hoisted(() => vi.fn())
 const stageMock = vi.hoisted(() => vi.fn())
-const locateWebuiMock = vi.hoisted(() => vi.fn())
 const probeMock = vi.hoisted(() => vi.fn())
 
 vi.mock('../main/daemon/cli', () => ({ runCli: runCliMock }))
@@ -12,7 +11,6 @@ vi.mock('../main/daemon/cli', () => ({ runCli: runCliMock }))
 vi.mock('../main/daemon/locate', () => ({
   locateDaemon: locateMock,
   stageDaemon: stageMock,
-  locateWebui: locateWebuiMock,
 }))
 
 vi.mock('../main/daemon/health', () => ({ probeHealth: probeMock }))
@@ -37,7 +35,6 @@ const busy: CliReply = { ...failure, code: 3 }
 const options = {
   port: 4931,
   daemonConfigPath: null,
-  webuiDir: null,
   logPath: null,
   commandTimeoutMs: 1000,
   healthPollMs: 1000,
@@ -76,7 +73,6 @@ describe('DaemonSupervisor service lifecycle', () => {
     runCliMock.mockReset().mockImplementation(async () => replies.shift() ?? ok)
     locateMock.mockReset().mockReturnValue({ path: '/virtual/bundled', source: 'bundled' })
     stageMock.mockReset().mockResolvedValue('/virtual/staged/prism')
-    locateWebuiMock.mockReset().mockReturnValue(null)
     probeMock.mockReset().mockResolvedValue(true)
     vi.resetModules()
   })
@@ -94,11 +90,10 @@ describe('DaemonSupervisor service lifecycle', () => {
     expect(typeof status.startedAt).toBe('string')
   })
 
-  it('forwards the config path and webui directory', async () => {
-    locateWebuiMock.mockReturnValue('/virtual/webui')
+  it('forwards the config path', async () => {
     const supervisor = await makeSupervisor({ daemonConfigPath: '/virtual/config.yaml' })
     await supervisor.start()
-    expect(serviceCalls()[0]).toEqual(['service', 'start', '--listen', '127.0.0.1:4931', '--config', '/virtual/config.yaml', '--webui', '/virtual/webui'])
+    expect(serviceCalls()[0]).toEqual(['service', 'start', '--listen', '127.0.0.1:4931', '--config', '/virtual/config.yaml'])
   })
 
   it('stages the binary once across repeated launches', async () => {
