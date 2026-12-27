@@ -425,6 +425,14 @@ func TestParseErrors(t *testing.T) {
 		{"bad reasoning summary", `{"model": "gpt-5.3", "input": "hi", "reasoning": {"summary": "verbose"}}`, ReasonInvalidField, "reasoning.summary"},
 		{"bad content part", `{"model": "gpt-5.3", "input": [{"type": "message", "role": "user", "content": [{"type": "smell"}]}]}`, ReasonInvalidField, "input[0].content[0].type"},
 		{"bad tool choice", `{"model": "gpt-5.3", "input": "hi", "tool_choice": "sometimes"}`, ReasonInvalidField, "tool_choice"},
+		{"audio by link", `{"model": "m", "input": [{"type": "message", "role": "user", "content": [{"type": "input_audio", "audio_url": "https://example.com/a.wav"}]}]}`, ReasonInvalidField, "input[0].content[0].audio_url"},
+		{"audio by link in a tool result", `{"model": "m", "input": [{"type": "function_call_output", "call_id": "c", "output": [{"type": "input_audio", "audio_url": "https://example.com/a.wav"}]}]}`, ReasonInvalidField, "input[0].output[0].audio_url"},
+		{"raw PCM audio", `{"model": "m", "input": [{"type": "message", "role": "user", "content": [{"type": "input_audio", "audio_url": "data:audio/pcm;base64,AAAA", "format": {"type": "audio/pcm", "rate": 24000}}]}]}`, ReasonInvalidField, "input[0].content[0].audio_url"},
+		{"video reference without id", `{"model": "m", "input": [{"type": "message", "role": "user", "content": [{"type": "input_video_reference", "execution": "client"}]}]}`, ReasonMissingField, "input[0].content[0].video_id"},
+		{"video metadata call without call id", `{"model": "m", "input": [{"type": "video_metadata_call", "id": "v"}]}`, ReasonMissingField, "input[0].call_id"},
+		{"video metadata output without call id", `{"model": "m", "input": [{"type": "video_metadata_call_output", "output": {}}]}`, ReasonMissingField, "input[0].call_id"},
+		{"video read call without call id", `{"model": "m", "input": [{"type": "video_read_call", "id": "v"}]}`, ReasonMissingField, "input[0].call_id"},
+		{"video read output without call id", `{"model": "m", "input": [{"type": "video_read_call_output", "output": "x"}]}`, ReasonMissingField, "input[0].call_id"},
 	}
 	for _, tc := range cases {
 		_, _, _, err := parseBody(t, tc.body, nil)
