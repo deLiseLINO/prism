@@ -77,7 +77,6 @@ describe('model settings modal', () => {
           fallbackMaxOutput={16000}
           maxOutputSource="catalog"
           fallbackCost={{ input: 3, output: 9, cacheRead: 0, cacheWrite: 0 }}
-          costSource="catalog"
           takenNames={takenNames}
           initial={initial}
           busy={false}

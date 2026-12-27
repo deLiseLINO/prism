@@ -831,7 +831,6 @@ p, .note, .lrow__sub, .banner__detail, .confirm__detail, .empty__body { text-wra
 .msm-custom-k { font-size: 12px; font-weight: 500; color: var(--fg-muted); }
 .msm-suffix { font-size: 12px; color: var(--fg-subtle); white-space: nowrap; }
 .msm-note { font-size: 12px; color: var(--fg-subtle); }
-.msm-note b { font-family: var(--font-mono); font-size: 12px; font-weight: 500; color: var(--fg-muted); }
 .msm-efforts { display: flex; flex-wrap: wrap; gap: 6px; }
 .msm-effort {
   height: var(--h-sm); padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1;
