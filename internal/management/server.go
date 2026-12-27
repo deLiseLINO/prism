@@ -678,7 +678,7 @@ func (s *Server) mergeRefresh(id, baseURL string, listing ModelListing) (int, er
 	kept := make([]ListedModel, len(p.SyncedModels))
 	for i, model := range p.SyncedModels {
 		facts := p.Discovered[model]
-		kept[i] = ListedModel{ID: model, ContextWindow: facts.ContextWindow, MaxOutput: facts.MaxOutput, Image: facts.Image, Kind: facts.Kind}
+		kept[i] = ListedModel{ID: model, ContextWindow: facts.ContextWindow, MaxOutput: facts.MaxOutput, Image: facts.Image, Audio: facts.Audio, Video: facts.Video, Kind: facts.Kind}
 	}
 	before, err := json.Marshal(snap.Config)
 	if err != nil {
@@ -916,6 +916,8 @@ func resolvedFacts(doc config.Document, id string, p config.Provider) map[string
 			Image:           img.Image,
 			ImageSource:     img.Source,
 			ImageDefault:    doc.ResolveImageFallback(id, model),
+			AudioDefault:    doc.ResolveAudioFallback(id, model),
+			VideoDefault:    doc.ResolveVideoFallback(id, model),
 			Efforts:         eff.Efforts,
 			EffortsSource:   eff.Source,
 		}
@@ -956,8 +958,16 @@ func discoveredFromList(remote []ListedModel) map[string]config.DiscoveredFacts 
 			v := *row.Image
 			facts.Image = &v
 		}
+		if row.Audio != nil {
+			v := *row.Audio
+			facts.Audio = &v
+		}
+		if row.Video != nil {
+			v := *row.Video
+			facts.Video = &v
+		}
 		facts.Kind = row.Kind
-		if facts.ContextWindow == nil && facts.MaxOutput == nil && facts.Image == nil && facts.Kind == "" {
+		if facts.ContextWindow == nil && facts.MaxOutput == nil && facts.Image == nil && facts.Audio == nil && facts.Video == nil && facts.Kind == "" {
 			continue
 		}
 		out[row.ID] = facts
@@ -998,6 +1008,12 @@ func fillUnknown(base, overlay config.DiscoveredFacts) config.DiscoveredFacts {
 	}
 	if overlay.Image != nil {
 		base.Image = overlay.Image
+	}
+	if overlay.Audio != nil {
+		base.Audio = overlay.Audio
+	}
+	if overlay.Video != nil {
+		base.Video = overlay.Video
 	}
 	return base
 }

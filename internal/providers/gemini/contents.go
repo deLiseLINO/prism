@@ -170,6 +170,10 @@ func (b *contentsBuilder) messageContent(msg canon.Message) (*Content, error) {
 				MimeType: v.MIMEType,
 				Data:     base64.StdEncoding.EncodeToString(v.Data),
 			}})
+		case canon.AudioContent:
+			parts = append(parts, Part{InlineData: &InlineData{MimeType: v.MIMEType, Data: v.Data}})
+		case canon.VideoContent:
+			parts = append(parts, Part{InlineData: &InlineData{MimeType: v.MIMEType, Data: v.Data}})
 		default:
 			return nil, b.invalid("message content %T is not representable on the %s wire", c, b.opts.Wire)
 		}
@@ -257,11 +261,16 @@ func (b *contentsBuilder) functionCalls(items []canon.Item) (int, error) {
 		response.Response.Result = result
 		responseParts = append(responseParts, Part{FunctionResponse: response})
 		for _, c := range out.Output {
-			if img, ok := c.(canon.ImageContent); ok {
+			switch v := c.(type) {
+			case canon.ImageContent:
 				responseParts = append(responseParts, Part{InlineData: &InlineData{
-					MimeType: img.MIMEType,
-					Data:     base64.StdEncoding.EncodeToString(img.Data),
+					MimeType: v.MIMEType,
+					Data:     base64.StdEncoding.EncodeToString(v.Data),
 				}})
+			case canon.AudioContent:
+				responseParts = append(responseParts, Part{InlineData: &InlineData{MimeType: v.MIMEType, Data: v.Data}})
+			case canon.VideoContent:
+				responseParts = append(responseParts, Part{InlineData: &InlineData{MimeType: v.MIMEType, Data: v.Data}})
 			}
 		}
 	}
@@ -397,7 +406,7 @@ func (b *contentsBuilder) outputResultText(out canon.FunctionOutput) (string, er
 			if v.Text != "" {
 				texts = append(texts, v.Text)
 			}
-		case canon.ImageContent:
+		case canon.ImageContent, canon.AudioContent, canon.VideoContent:
 		default:
 			return "", b.invalid("tool output content %T is not representable on the %s wire", c, b.opts.Wire)
 		}

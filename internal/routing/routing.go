@@ -176,18 +176,19 @@ func (r *router) turn(ctx context.Context, req canon.Request, f execution.Facts,
 		}
 		return local
 	}
+	media := canon.RequestMedia(req)
 	for ti := range plan.Targets {
 		target := plan.Targets[ti]
 		runner, ok := r.runners.Lookup(target.Provider)
 		if !ok {
 			return resolve(fail(canon.Failure{Reason: canon.FailAccountUnavailable, Message: fmt.Sprintf("routing: no runner registered for provider %q", target.Provider)}))
 		}
-		// A compaction leaves out the images a target cannot take.
-		if canon.HasImage(req) && !target.ImageInput && !compaction.Requested(req.Input) {
+		// A compaction leaves out the media a target cannot take.
+		if kind := unsupportedMedia(req, media, target); kind != "" && !compaction.Requested(req.Input) {
 			if ti+1 < len(plan.Targets) {
 				continue
 			}
-			return resolve(fail(imageUnsupportedFailure(target).Failure))
+			return resolve(fail(mediaUnsupportedFailure(target, kind).Failure))
 		}
 		lease, err := r.pool.Acquire(ctx, account.AcquireRequest{
 			Provider:   target.Provider,

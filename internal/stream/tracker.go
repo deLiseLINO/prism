@@ -156,6 +156,8 @@ func itemID(it canon.Item) (canon.ItemID, bool) {
 		return v.ID, true
 	case canon.ToolSearchOutput:
 		return v.ID, true
+	case canon.VideoReadItem:
+		return v.ID, true
 	case canon.CompactionMarker:
 		return v.ID, true
 	default:

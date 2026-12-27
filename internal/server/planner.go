@@ -146,6 +146,8 @@ func enabledTarget(d config.Document, providerID, model string) (provider.Target
 		APIKeyRef:        p.APIKeyRef,
 		Model:            canon.ModelID(model),
 		ImageInput:       d.ResolveImageInput(providerID, model),
+		AudioInput:       d.ResolveAudioInput(providerID, model),
+		VideoInput:       d.ResolveVideoInput(providerID, model),
 		MaxOutputTokens:  d.ResolveMaxOutput(providerID, model),
 		Policy:           selectionPolicy(p.Pool),
 		Wait:             waitPolicy(p.Wait),

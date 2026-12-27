@@ -338,6 +338,8 @@ func cloneModelSettings(m map[string]ModelSettings) map[string]ModelSettings {
 			v.ReasoningEfforts = append([]string(nil), v.ReasoningEfforts...)
 		}
 		v.ImageInput = cloneBool(v.ImageInput)
+		v.AudioInput = cloneBool(v.AudioInput)
+		v.VideoInput = cloneBool(v.VideoInput)
 		if v.Cost != nil {
 			c := *v.Cost
 			v.Cost = &c
@@ -356,6 +358,8 @@ func cloneDiscovered(m map[string]DiscoveredFacts) map[string]DiscoveredFacts {
 		v.ContextWindow = cloneInt(v.ContextWindow)
 		v.MaxOutput = cloneInt(v.MaxOutput)
 		v.Image = cloneBool(v.Image)
+		v.Audio = cloneBool(v.Audio)
+		v.Video = cloneBool(v.Video)
 		out[k] = v
 	}
 	return out

@@ -12,6 +12,7 @@ import (
 	"github.com/deLiseLINO/prism/internal/provider"
 	"github.com/deLiseLINO/prism/internal/providers/openaierr"
 	"github.com/deLiseLINO/prism/internal/providers/usagewire"
+	"github.com/deLiseLINO/prism/internal/wirejson"
 )
 
 var errTerminalDone = errors.New("customresponses: terminal emitted")
@@ -410,7 +411,14 @@ func (s *streamer) ensureOpen(id canon.ItemID, kind string) error {
 	case "local_shell_call":
 		item = canon.LocalShellCall{ID: id}
 	default:
-		return s.protocolError("cannot open item kind " + kind)
+		if !canon.IsVideoReadItem(kind) {
+			return s.protocolError("cannot open item kind " + kind)
+		}
+		raw, err := wirejson.Marshal(map[string]any{"type": kind, "id": string(id), "status": "in_progress"})
+		if err != nil {
+			return err
+		}
+		item = canon.VideoReadItem{ID: id, Type: kind, Raw: raw}
 	}
 	s.open[id].item = item
 	return s.emit(canon.ItemStarted{Item: item})
@@ -574,6 +582,10 @@ func validateFinishedItem(item map[string]any) error {
 		} else if _, ok := item["input"].(string); !ok {
 			return malformedWire("finished custom tool lacks string input")
 		}
+	case "video_metadata_call", "video_read_call":
+		if item["call_id"] == nil || item["call_id"] == "" {
+			return malformedWire("finished video call lacks identity")
+		}
 	}
 	return nil
 }
@@ -631,6 +643,9 @@ func itemKind(item map[string]any) (string, error) {
 	case "message", "reasoning", "function_call", "custom_tool_call", "local_shell_call":
 		return kind, nil
 	default:
+		if canon.IsVideoReadItem(kind) {
+			return kind, nil
+		}
 		return "", runError(provider.TerminalOmitted, provider.ClassTransport, true, false, 0, fmt.Errorf("customresponses: upstream output item type %q cannot be represented in canon", kind))
 	}
 }
@@ -754,6 +769,13 @@ func itemFromWire(item map[string]any, open ...*openOut) (canon.Item, canon.Item
 		}
 		return ls, canon.ItemID(id), nil
 	default:
+		if canon.IsVideoReadItem(kind) {
+			raw, err := wirejson.Marshal(item)
+			if err != nil {
+				return nil, "", err
+			}
+			return canon.VideoReadItem{ID: canon.ItemID(id), Type: kind, Raw: raw}, canon.ItemID(id), nil
+		}
 		return nil, "", runError(provider.TerminalOmitted, provider.ClassTransport, true, false, 0, fmt.Errorf("customresponses: upstream output item type %q cannot be represented in canon", kind))
 	}
 }

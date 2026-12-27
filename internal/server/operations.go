@@ -184,21 +184,27 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		if owner, ok := images[k]; ok {
 			row.OwnedBy = owner
 			row.OutputModalities = []string{"image"}
-		} else if vision, known := resolveListedVision(d, k); known {
-			modalities := []string{"text"}
-			if vision {
-				modalities = []string{"text", "image"}
-			}
-			v := vision
-			row.InputModalities = modalities
-			row.Architecture = &modelArchitectureWire{InputModalities: modalities}
-			row.Capabilities = &modelCapabilitiesWire{
-				InputModalities: modalities,
-				SupportsVision:  &v,
-			}
-		}
-		if _, isImage := images[k]; !isImage {
+		} else {
 			f := resolveListedFacts(d, k)
+			vision, known := resolveListedVision(d, k)
+			if known || f.audio || f.video {
+				modalities := []string{"text"}
+				if vision {
+					modalities = append(modalities, "image")
+				}
+				if f.audio {
+					modalities = append(modalities, "audio")
+				}
+				if f.video {
+					modalities = append(modalities, "video")
+				}
+				row.InputModalities = modalities
+				row.Architecture = &modelArchitectureWire{InputModalities: modalities}
+				row.Capabilities = &modelCapabilitiesWire{InputModalities: modalities}
+				if known {
+					row.Capabilities.SupportsVision = &vision
+				}
+			}
 			row.ContextLength = f.window
 			row.MaxOutputTokens = f.maxOutput
 			if f.window > 0 || f.maxOutput > 0 {
@@ -230,6 +236,8 @@ type listedFacts struct {
 	cost *catalog.Cost
 	// costManual is set when every price behind cost is a manual override.
 	costManual bool
+	// audio and video are set when every target takes that input.
+	audio, video bool
 }
 
 // resolveListedFacts resolves the facts behind a /v1/models row the way the
@@ -278,6 +286,7 @@ func resolveComboFacts(d config.Document, c config.Combo) listedFacts {
 		tf := resolveTargetFacts(d, t.Provider, d.Providers[t.Provider].ResolveModelName(t.Model))
 		if first {
 			f.window, f.maxOutput, f.efforts, f.cost, f.costManual = tf.window, tf.maxOutput, slices.Clone(tf.efforts), tf.cost, tf.costManual
+			f.audio, f.video = tf.audio, tf.video
 			first = false
 			continue
 		}
@@ -285,6 +294,8 @@ func resolveComboFacts(d config.Document, c config.Combo) listedFacts {
 			f.cost = nil
 		}
 		f.costManual = f.costManual && tf.costManual
+		f.audio = f.audio && tf.audio
+		f.video = f.video && tf.video
 		f.window = minKnown(f.window, tf.window)
 		f.maxOutput = minKnown(f.maxOutput, tf.maxOutput)
 		if f.efforts != nil {
@@ -316,6 +327,8 @@ func resolveTargetFacts(d config.Document, providerID, model string) listedFacts
 		efforts:    d.ResolveEffortsSource(providerID, model).Efforts,
 		cost:       cs.Cost,
 		costManual: cs.Source == "manual",
+		audio:      d.ResolveAudioInput(providerID, model),
+		video:      d.ResolveVideoInput(providerID, model),
 	}
 	if s, ok := d.Providers[providerID].ModelSettings[model]; ok && s.ContextWindow > 0 {
 		f.window = s.ContextWindow
@@ -748,10 +761,7 @@ func (r compactionRunner) Run(ctx context.Context, req provider.RunRequest, sink
 	var err error
 	var output []json.RawMessage
 	if comp, ok := r.inner.(provider.Compactor); ok {
-		input := r.input
-		if !req.Target.ImageInput {
-			input = withoutImages(input)
-		}
+		input := withoutMedia(r.input, req.Target.ImageInput)
 		result, compactErr := comp.Compact(ctx, provider.CompactRequest{Target: req.Target, Lease: req.Lease, Facts: req.Facts, Instructions: req.Request.Instructions, Input: input, AttemptObserver: req.AttemptObserver, CredentialObserver: req.CredentialObserver})
 		err = compactErr
 		if err == nil {
@@ -808,48 +818,58 @@ func summaryRequest(req canon.Request) canon.Request {
 	return req
 }
 
-// compactionTurnInput prepares the summarizer turn's input: images become a
-// text marker (a summary needs no pixels and text-only gateways reject
-// them) and the compaction prompt lands as the final user message, in place
-// of the client's compaction request.
+// compactionTurnInput prepares the summarizer turn's input: media become a
+// text marker (a summary needs none and text-only gateways reject them) and
+// the compaction prompt lands as the final user message, in place of the
+// client's compaction request.
 func compactionTurnInput(input []canon.Item) []canon.Item {
 	if compaction.Requested(input) {
 		input = input[:len(input)-1]
 	}
-	return append(withoutImages(input), canon.Message{
+	return append(withoutMedia(input, false), canon.Message{
 		Role:    canon.RoleUser,
 		Content: []canon.Content{canon.TextContent{Text: compactPrompt}},
 	})
 }
 
-func withoutImages(input []canon.Item) []canon.Item {
+// withoutMedia replaces sound, video and, unless keepImages, images with a
+// text marker. The steps of a video_read exchange are dropped: they mean
+// nothing without the frames.
+func withoutMedia(input []canon.Item, keepImages bool) []canon.Item {
 	strip := func(parts []canon.Content) []canon.Content {
 		content := make([]canon.Content, len(parts))
 		for i, c := range parts {
-			if _, isImage := c.(canon.ImageContent); isImage {
-				content[i] = canon.TextContent{Text: "[image omitted for compaction]"}
-			} else {
-				content[i] = c
+			content[i] = c
+			switch c.(type) {
+			case canon.ImageContent:
+				if !keepImages {
+					content[i] = canon.TextContent{Text: "[image omitted for compaction]"}
+				}
+			case canon.AudioContent:
+				content[i] = canon.TextContent{Text: "[audio omitted for compaction]"}
+			case canon.VideoContent, canon.VideoReference:
+				content[i] = canon.TextContent{Text: "[video omitted for compaction]"}
 			}
 		}
 		return content
 	}
-	out := make([]canon.Item, len(input))
-	for i, item := range input {
+	out := make([]canon.Item, 0, len(input))
+	for _, item := range input {
 		switch v := item.(type) {
 		case canon.Message:
 			v.Content = strip(v.Content)
-			out[i] = v
+			out = append(out, v)
 		case canon.FunctionOutput:
 			v.Output = strip(v.Output)
-			out[i] = v
+			out = append(out, v)
 		case canon.CustomToolOutput:
 			if v.Content != nil {
 				v.Content = strip(v.Content)
 			}
-			out[i] = v
+			out = append(out, v)
+		case canon.VideoReadItem:
 		default:
-			out[i] = item
+			out = append(out, item)
 		}
 	}
 	return out

@@ -70,6 +70,8 @@ func layoutProvider(d config.Document, id string, up *integrations.Upstream) int
 		entry.ContextWindow = d.ResolveContextWindow(id, model)
 		entry.MaxOutputTokens = d.ResolveMaxOutput(id, model)
 		entry.ImageInput = sidecar || d.ResolveImageInput(id, model)
+		entry.AudioInput = d.ResolveAudioInput(id, model)
+		entry.VideoInput = d.ResolveVideoInput(id, model)
 		entry.ReasoningEfforts = efforts
 		entry.DefaultReasoningEffort = config.DefaultReasoningEffort(efforts)
 		entry.Cost = integrationCost(d.ResolveCost(id, model))
@@ -81,6 +83,8 @@ func layoutProvider(d config.Document, id string, up *integrations.Upstream) int
 			entry.ThinkingBudget = wire == config.WireAnthropicMessages && !named && budget != nil
 		case wire == config.WireAnthropicMessages:
 			entry.API = "anthropic-messages"
+		case wire == config.WireOpenAIResponses:
+			entry.API = daemonResponsesAPI(entry)
 		}
 		out.Models = append(out.Models, entry)
 	}

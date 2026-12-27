@@ -12,9 +12,11 @@ import (
 
 	"github.com/deLiseLINO/prism/internal/canon"
 	"github.com/deLiseLINO/prism/internal/compaction"
+	"github.com/deLiseLINO/prism/internal/dataurl"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/ingress/openaicache"
 	"github.com/deLiseLINO/prism/internal/reasonenv"
+	"github.com/deLiseLINO/prism/internal/wirejson"
 )
 
 var _ interface {
@@ -379,6 +381,9 @@ func (g *Ingress) toolsFrom(root map[string]any, req *canon.Request) error {
 				limit = int(f)
 			}
 			req.Tools = append(req.Tools, canon.ToolSearchToolDef{Limit: limit})
+		case "video_read":
+			execution, _ := tm["execution"].(string)
+			req.Tools = append(req.Tools, canon.VideoReadTool{Execution: execution})
 		case "web_search", "image_generation":
 			g.warnOf(WarnUnmappedField, path+".type="+fmt.Sprintf("%v", tm["type"]))
 		default:
@@ -913,6 +918,15 @@ func (g *Ingress) itemFrom(m map[string]any, i int) (canon.Item, error) {
 		return canon.CompactionMarker{ID: itemID(m["id"]), Kind: canon.CompactionExplicit, Type: typ, State: canon.OpaqueRef{Store: canon.StoreWire, Key: enc}}, nil
 	case "compaction_trigger":
 		return canon.CompactionMarker{Kind: canon.CompactionAuto, Type: typ}, nil
+	case "video_metadata_call", "video_metadata_call_output", "video_read_call", "video_read_call_output":
+		if callID, _ := m["call_id"].(string); callID == "" {
+			return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonMissingField, Field: path + ".call_id"}
+		}
+		raw, err := wirejson.Marshal(m)
+		if err != nil {
+			return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonInvalidField, Field: path, Err: err}
+		}
+		return canon.VideoReadItem{ID: itemID(m["id"]), Type: typ, Raw: raw}, nil
 	case "additional_tools":
 		g.warnOf(WarnExoticItem, path+" additional_tools")
 		return nil, nil
@@ -1011,32 +1025,49 @@ func (g *Ingress) partToContent(part map[string]any, path string) (canon.Content
 		}
 		img.Cache = cache
 		return img, nil
+	case "input_audio":
+		audio, err := audioFrom(part)
+		if err != nil {
+			return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonInvalidField, Field: path + ".audio_url", Err: err}
+		}
+		return audio, nil
+	case "input_video_reference":
+		ref := canon.VideoReference{}
+		ref.Execution, _ = part["execution"].(string)
+		ref.VideoID, _ = part["video_id"].(string)
+		ref.FileID, _ = part["file_id"].(string)
+		if ref.VideoID == "" && ref.FileID == "" {
+			return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonMissingField, Field: path + ".video_id"}
+		}
+		return ref, nil
 	default:
 		return nil, &ParseError{Status: http.StatusBadRequest, Reason: ReasonInvalidField, Field: path + ".type"}
 	}
 }
 
+func audioFrom(part map[string]any) (canon.AudioContent, error) {
+	if format, _ := part["format"].(map[string]any); format["type"] == "audio/pcm" {
+		return canon.AudioContent{}, fmt.Errorf("raw PCM is not supported, send the sound as WAV")
+	}
+	url, _ := part["audio_url"].(string)
+	mimeType, payload, err := dataurl.Split(url)
+	if err != nil {
+		return canon.AudioContent{}, err
+	}
+	return canon.AudioContent{MIMEType: mimeType, Data: payload}, nil
+}
+
 func dataURLImage(imageURL, detail string) (canon.ImageContent, error) {
-	const prefix = "data:"
-	if !strings.HasPrefix(imageURL, prefix) {
-		return canon.ImageContent{}, fmt.Errorf("image_url is not a data URL")
-	}
-	rest := imageURL[len(prefix):]
-	comma := strings.IndexByte(rest, ',')
-	if comma < 0 {
-		return canon.ImageContent{}, fmt.Errorf("data URL has no payload")
-	}
-	meta := rest[:comma]
-	payload := rest[comma+1:]
-	if !strings.HasSuffix(meta, ";base64") {
-		return canon.ImageContent{}, fmt.Errorf("data URL is not base64")
+	mimeType, payload, err := dataurl.Split(imageURL)
+	if err != nil {
+		return canon.ImageContent{}, err
 	}
 	data, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
 		return canon.ImageContent{}, fmt.Errorf("data URL payload: %w", err)
 	}
 	return canon.ImageContent{
-		MIMEType: strings.TrimSuffix(meta, ";base64"),
+		MIMEType: mimeType,
 		Data:     data,
 		Detail:   normalizeImageDetail(detail),
 	}, nil
@@ -1192,7 +1223,7 @@ func (g *Ingress) functionOutputFrom(m map[string]any, path string) (canon.Item,
 					Field:  fmt.Sprintf("%s.output[%d]", path, i),
 				}
 			}
-			if typ, _ := part["type"].(string); typ == "input_image" || typ == "output_image" {
+			if typ, _ := part["type"].(string); typ == "input_image" || typ == "output_image" || typ == "input_audio" {
 				content, err := g.partToContent(part, fmt.Sprintf("%s.output[%d]", path, i))
 				if err != nil {
 					return nil, err

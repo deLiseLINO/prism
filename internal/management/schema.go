@@ -82,7 +82,10 @@ type ResolvedFacts struct {
 	Image           bool   `json:"image"`
 	ImageSource     string `json:"imageSource"`
 	// ImageDefault is the image input a model returns to without a manual one.
-	ImageDefault  bool     `json:"imageDefault"`
+	ImageDefault bool `json:"imageDefault"`
+	// AudioDefault and VideoDefault are the same for sound and video.
+	AudioDefault  bool     `json:"audioDefault"`
+	VideoDefault  bool     `json:"videoDefault"`
 	Efforts       []string `json:"efforts,omitempty"`
 	EffortsSource string   `json:"effortsSource"`
 	Wire          string   `json:"wire,omitempty"`
@@ -100,6 +103,8 @@ type ListedModel struct {
 	ContextWindow *int
 	MaxOutput     *int
 	Image         *bool
+	Audio         *bool
+	Video         *bool
 	Kind          config.ModelKind
 }
 

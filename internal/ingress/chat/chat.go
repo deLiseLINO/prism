@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
+	"github.com/deLiseLINO/prism/internal/dataurl"
 	"github.com/deLiseLINO/prism/internal/execution"
 	"github.com/deLiseLINO/prism/internal/ingress/openaicache"
 )
@@ -414,6 +415,13 @@ type contentPart struct {
 	Text     string       `json:"text"`
 	Refusal  string       `json:"refusal"`
 	ImageURL *imageURLRef `json:"image_url"`
+	Audio    *struct {
+		Data   string `json:"data"`
+		Format string `json:"format"`
+	} `json:"input_audio"`
+	VideoURL *struct {
+		URL string `json:"url"`
+	} `json:"video_url"`
 	// Breakpoint is OpenAI's prompt_cache_breakpoint, decoded as JSON.
 	Breakpoint any `json:"prompt_cache_breakpoint"`
 }
@@ -457,11 +465,36 @@ func contentFrom(msgIdx int, raw json.RawMessage) ([]canon.Content, error) {
 			}
 			img.Cache = cache
 			out = append(out, img)
+		case "input_audio":
+			if p.Audio == nil || p.Audio.Data == "" {
+				return nil, missing(field + ".input_audio.data")
+			}
+			if p.Audio.Format == "" {
+				return nil, missing(field + ".input_audio.format")
+			}
+			out = append(out, canon.AudioContent{MIMEType: audioMIME(p.Audio.Format), Data: p.Audio.Data})
+		case "video_url":
+			if p.VideoURL == nil {
+				return nil, missing(field + ".video_url")
+			}
+			mimeType, payload, err := dataurl.Split(p.VideoURL.URL)
+			if err != nil {
+				return nil, invalid(field+".video_url.url", err)
+			}
+			out = append(out, canon.VideoContent{MIMEType: mimeType, Data: payload})
 		default:
 			return nil, invalid(field+".type", fmt.Errorf("unsupported content part type %q", p.Type))
 		}
 	}
 	return out, nil
+}
+
+// audioMIME names the media type of a Chat Completions audio format.
+func audioMIME(format string) string {
+	if format == "mp3" {
+		return "audio/mpeg"
+	}
+	return "audio/" + format
 }
 
 func imageFrom(ref *imageURLRef) (canon.ImageContent, error) {

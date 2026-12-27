@@ -35,6 +35,8 @@ type Target struct {
 	APIKeyRef        string
 	Model            canon.ModelID
 	ImageInput       bool
+	AudioInput       bool
+	VideoInput       bool
 	MaxOutputTokens  int
 	NamedEffort      bool
 	ThinkingBudget   *catalog.Budget

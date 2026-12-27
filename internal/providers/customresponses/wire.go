@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/deLiseLINO/prism/internal/canon"
@@ -27,6 +28,8 @@ type body struct {
 	Tools            []tool          `json:"tools,omitempty"`
 	ToolChoice       json.RawMessage `json:"tool_choice,omitempty"`
 	ParallelTools    *bool           `json:"parallel_tool_calls,omitempty"`
+	Store            *bool           `json:"store,omitempty"`
+	Include          []string        `json:"include,omitempty"`
 }
 
 type textConfig struct {
@@ -66,15 +69,21 @@ type contentPart struct {
 	Text     string `json:"text,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
 	Detail   string `json:"detail,omitempty"`
+	AudioURL string `json:"audio_url,omitempty"`
+	// The fields below belong to input_video_reference.
+	Execution string `json:"execution,omitempty"`
+	VideoID   string `json:"video_id,omitempty"`
+	FileID    string `json:"file_id,omitempty"`
 }
 
 type tool struct {
 	Type        string          `json:"type"`
-	Name        string          `json:"name"`
+	Name        string          `json:"name,omitempty"`
 	Description string          `json:"description,omitempty"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 	Strict      *bool           `json:"strict,omitempty"`
 	Format      *toolFormat     `json:"format,omitempty"`
+	Execution   string          `json:"execution,omitempty"`
 }
 
 type toolFormat struct {
@@ -176,6 +185,13 @@ func buildBody(req canon.Request) ([]byte, error) {
 		}
 	}
 	out.ParallelTools = req.Sampling.ParallelToolCalls
+	if slices.ContainsFunc(req.Tools, func(t canon.Tool) bool { _, ok := t.(canon.VideoReadTool); return ok }) {
+		// The client answers each video_read call with the whole conversation,
+		// and the upstream wants the reasoning that led to the call back.
+		store := false
+		out.Store = &store
+		out.Include = []string{"reasoning.encrypted_content"}
+	}
 	if cfg, err := textConfigFrom(req.Text); err != nil {
 		return nil, err
 	} else {
@@ -210,8 +226,9 @@ func textConfigFrom(t canon.TextOutput) (*textConfig, error) {
 	return &cfg, nil
 }
 
-func inputFrom(items []canon.Item) ([]inputItem, error) {
-	out := make([]inputItem, 0, len(items))
+// inputFrom returns inputItem values, and the raw JSON of video_read items.
+func inputFrom(items []canon.Item) ([]any, error) {
+	out := make([]any, 0, len(items))
 	for _, item := range items {
 		switch m := item.(type) {
 		case canon.Message:
@@ -226,6 +243,12 @@ func inputFrom(items []canon.Item) ([]inputItem, error) {
 				case canon.ImageContent:
 					url := "data:" + p.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(p.Data)
 					parts = append(parts, contentPart{Type: "input_image", ImageURL: url, Detail: p.Detail})
+				case canon.AudioContent:
+					parts = append(parts, audioPart(p))
+				case canon.VideoReference:
+					parts = append(parts, contentPart{Type: "input_video_reference", Execution: p.Execution, VideoID: p.VideoID, FileID: p.FileID})
+				default:
+					return nil, fmt.Errorf("customresponses input: unsupported canonical content %T", c)
 				}
 			}
 			if len(parts) == 0 && m.Role == canon.RoleAssistant {
@@ -266,6 +289,8 @@ func inputFrom(items []canon.Item) ([]inputItem, error) {
 						parts = append(parts, contentPart{Type: "input_text", Text: part.Text})
 					case canon.ImageContent:
 						parts = append(parts, contentPart{Type: "input_image", ImageURL: "data:" + part.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(part.Data), Detail: part.Detail})
+					case canon.AudioContent:
+						parts = append(parts, audioPart(part))
 					default:
 						return nil, fmt.Errorf("customresponses input: unsupported custom tool result %T", part)
 					}
@@ -273,6 +298,8 @@ func inputFrom(items []canon.Item) ([]inputItem, error) {
 				output = parts
 			}
 			out = append(out, inputItem{Type: "custom_tool_call_output", CallID: string(m.CallID), Output: output})
+		case canon.VideoReadItem:
+			out = append(out, json.RawMessage(m.Raw))
 		case canon.CompactionMarker:
 			if m.State.Store == canon.StoreWire && m.State.Key != "" {
 				typ := m.Type
@@ -297,6 +324,10 @@ func itemIDWithPrefix(id canon.ItemID, prefix string) string {
 	return ""
 }
 
+func audioPart(a canon.AudioContent) contentPart {
+	return contentPart{Type: "input_audio", AudioURL: "data:" + a.MIMEType + ";base64," + a.Data}
+}
+
 func functionCallOutputWire(content []canon.Content) any {
 	if len(content) == 1 {
 		if t, ok := content[0].(canon.TextContent); ok {
@@ -314,6 +345,8 @@ func functionCallOutputWire(content []canon.Content) any {
 		case canon.ImageContent:
 			url := "data:" + p.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(p.Data)
 			parts = append(parts, contentPart{Type: "input_image", ImageURL: url})
+		case canon.AudioContent:
+			parts = append(parts, audioPart(p))
 		}
 	}
 	return parts
@@ -385,6 +418,8 @@ func toolsFrom(tools []canon.Tool) ([]tool, error) {
 				tf.Format = &toolFormat{Type: "text"}
 			}
 			out = append(out, tf)
+		case canon.VideoReadTool:
+			out = append(out, tool{Type: "video_read", Execution: tt.Execution})
 		case canon.LocalShellToolDef, canon.ToolSearchToolDef:
 			continue
 		default:

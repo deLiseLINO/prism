@@ -124,6 +124,8 @@ type listedModel struct {
 	ContextWindow *int
 	MaxOutput     *int
 	Image         *bool
+	Audio         *bool
+	Video         *bool
 	Kind          config.ModelKind
 }
 
@@ -154,7 +156,7 @@ func (m modelSyncer) RemoteModels(ctx context.Context, id string, p config.Provi
 	}
 	out := make([]management.ListedModel, len(rows))
 	for i, row := range rows {
-		out[i] = management.ListedModel{ID: row.ID, ContextWindow: row.ContextWindow, MaxOutput: row.MaxOutput, Image: row.Image, Kind: row.Kind}
+		out[i] = management.ListedModel{ID: row.ID, ContextWindow: row.ContextWindow, MaxOutput: row.MaxOutput, Image: row.Image, Audio: row.Audio, Video: row.Video, Kind: row.Kind}
 	}
 	return management.ModelListing{Models: out}, nil
 }
@@ -473,6 +475,8 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 					ContextWindow:          snap.Config.ResolveContextWindow(id, model),
 					MaxOutputTokens:        snap.Config.ResolveMaxOutput(id, model),
 					ImageInput:             sidecar || snap.Config.ResolveImageInput(id, model),
+					AudioInput:             snap.Config.ResolveAudioInput(id, model),
+					VideoInput:             snap.Config.ResolveVideoInput(id, model),
 					ReasoningEfforts:       efforts,
 					DefaultReasoningEffort: config.DefaultReasoningEffort(efforts),
 					Cost:                   integrationCost(snap.Config.ResolveCost(id, model)),
@@ -481,6 +485,8 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 				case config.WireAnthropicMessages:
 					entry.API = "anthropic-messages"
 					entry.NoVerbosity = true
+				case config.WireOpenAIResponses:
+					entry.API = daemonResponsesAPI(entry)
 				case config.WireGoogle, config.WireAntigravity:
 					entry.NoVerbosity = true
 				}
@@ -489,6 +495,16 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 		}
 		return out
 	}
+}
+
+// daemonResponsesAPI is the api a client uses for a model on a Responses
+// upstream. Chat Completions serves them all except for sound in tool results
+// and the video_read tool, which only a Responses request can carry.
+func daemonResponsesAPI(m integrations.Model) string {
+	if m.AudioInput || m.VideoInput {
+		return "openai-responses"
+	}
+	return ""
 }
 
 func integrationCost(c *modelcat.Cost) *integrations.ModelCost {

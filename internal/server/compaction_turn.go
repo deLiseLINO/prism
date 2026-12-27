@@ -28,9 +28,7 @@ type compactionTurnRunner struct{ inner provider.Runner }
 // read what it returns. Everyone else writes a summary, which any model reads.
 func (r compactionTurnRunner) Run(ctx context.Context, req provider.RunRequest, sink provider.Sink) error {
 	if req.Target.Wire == provider.WireCodex {
-		if !req.Target.ImageInput {
-			req.Request.Input = withoutImages(req.Request.Input)
-		}
+		req.Request.Input = withoutMedia(req.Request.Input, req.Target.ImageInput)
 		return r.inner.Run(ctx, req, sink)
 	}
 	req.Request = summaryRequest(req.Request)

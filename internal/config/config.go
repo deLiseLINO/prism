@@ -220,6 +220,8 @@ type ModelSettings struct {
 	// listing or catalog value.
 	MaxOutput        int      `json:"maxOutput,omitempty"`
 	ImageInput       *bool    `json:"imageInput,omitempty"`
+	AudioInput       *bool    `json:"audioInput,omitempty"`
+	VideoInput       *bool    `json:"videoInput,omitempty"`
 	ReasoningEfforts []string `json:"reasoningEfforts,omitempty"`
 	Wire             Wire     `json:"wire,omitempty"`
 	// Cost overrides the model's list price. Nil keeps the catalog price; a
@@ -283,6 +285,8 @@ type DiscoveredFacts struct {
 	ContextWindow *int      `json:"contextWindow,omitempty"`
 	MaxOutput     *int      `json:"maxOutput,omitempty"`
 	Image         *bool     `json:"image,omitempty"`
+	Audio         *bool     `json:"audio,omitempty"`
+	Video         *bool     `json:"video,omitempty"`
 	Kind          ModelKind `json:"kind,omitempty"`
 }
 
@@ -291,12 +295,14 @@ func (d *DiscoveredFacts) UnmarshalJSON(b []byte) error {
 		ContextWindow *int      `json:"contextWindow"`
 		MaxOutput     *int      `json:"maxOutput"`
 		Image         *bool     `json:"image"`
+		Audio         *bool     `json:"audio"`
+		Video         *bool     `json:"video"`
 		Kind          ModelKind `json:"kind"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	d.Image = raw.Image
+	d.Image, d.Audio, d.Video = raw.Image, raw.Audio, raw.Video
 	if raw.ContextWindow != nil && *raw.ContextWindow > 0 {
 		d.ContextWindow = raw.ContextWindow
 	}
@@ -461,6 +467,53 @@ func (d Document) imageFallback(providerID, model string) (bool, string) {
 		return true, "catalog"
 	}
 	return false, "none"
+}
+
+// ResolveAudioInput reports whether a model takes sound. The catalog is not
+// asked: it describes the model, while a gateway in front of it may refuse
+// the files.
+func (d Document) ResolveAudioInput(providerID, model string) bool {
+	if !d.ResolveWire(providerID, model).carriesMedia() {
+		return false
+	}
+	if on := d.Providers[providerID].ModelSettings[model].AudioInput; on != nil {
+		return *on
+	}
+	return d.ResolveAudioFallback(providerID, model)
+}
+
+// ResolveAudioFallback is the audio input without the manual override.
+func (d Document) ResolveAudioFallback(providerID, model string) bool {
+	on := d.Providers[providerID].Discovered[model].Audio
+	return on != nil && *on
+}
+
+// ResolveVideoInput reports whether a model takes video.
+func (d Document) ResolveVideoInput(providerID, model string) bool {
+	if !d.ResolveWire(providerID, model).carriesMedia() {
+		return false
+	}
+	if on := d.Providers[providerID].ModelSettings[model].VideoInput; on != nil {
+		return *on
+	}
+	return d.ResolveVideoFallback(providerID, model)
+}
+
+// ResolveVideoFallback is the video input without the manual override. On the
+// Responses wire video goes through the video_read tool, and a listing that
+// names video does not promise that tool.
+func (d Document) ResolveVideoFallback(providerID, model string) bool {
+	on := d.Providers[providerID].Discovered[model].Video
+	return on != nil && *on && d.ResolveWire(providerID, model) != WireOpenAIResponses
+}
+
+// carriesMedia reports whether requests on w can hold sound and video.
+func (w Wire) carriesMedia() bool {
+	switch w {
+	case WireOpenAIChat, WireOpenAIResponses, WireGoogle:
+		return true
+	}
+	return false
 }
 
 type ContextSource struct {
