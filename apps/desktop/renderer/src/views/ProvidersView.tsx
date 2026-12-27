@@ -583,7 +583,6 @@ function ProviderDetail({ provider, data, stale, modelFilter, onChange, onSaved,
           fallbackMaxOutput={provider.resolvedFacts?.[modalModel]?.maxOutput ?? 0}
           maxOutputSource={provider.resolvedFacts?.[modalModel]?.maxOutputSource ?? 'none'}
           fallbackCost={catalogCostFallback(provider, modalModel)}
-          costSource={provider.resolvedFacts?.[modalModel]?.costSource ?? 'none'}
           takenNames={takenModelNames(provider, modalModel)}
           initial={editor.base.modelSettings?.[modalModel]}
           busy={savingModel}
