@@ -100,8 +100,13 @@ await Promise.all([
   copyFile(path.join(scriptDir, 'renderer/theme-boot.js'), path.join(distDir, 'webui/theme-boot.js')),
 ])
 
+const windowMaterialAddon = path.join(distDir, 'native', 'window-material.node')
 if (process.platform === 'darwin') {
-  buildWindowMaterialAddon(path.join(distDir, 'native', 'window-material.node'))
+  buildWindowMaterialAddon(windowMaterialAddon)
+} else {
+  // Compiling it needs Apple's SDK, so macOS apps packaged elsewhere use the committed build.
+  await mkdir(path.dirname(windowMaterialAddon), { recursive: true })
+  await copyFile(path.join(scriptDir, 'native/window-material/prebuilt/window-material.node'), windowMaterialAddon)
 }
 
 await cp(path.join(distDir, 'webui'), path.join(scriptDir, 'resources', 'webui'), { recursive: true })

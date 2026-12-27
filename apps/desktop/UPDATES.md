@@ -13,13 +13,19 @@ Prism publishes installers through GitHub Releases in the public `deLiseLINO/pri
 
 The publish job verifies the sizes and SHA-512 values in the update manifests with `apps/desktop/scripts/verify-update-feed.mjs`. The update payloads and manifests are attached to the same immutable version release. Publishing credentials stay in GitHub Actions.
 
+## macOS builds on Linux
+
+The release workflow builds, signs and packs both macOS apps on a Linux runner, because GitHub's Mac runners can take many minutes to start. `apps/desktop/scripts/package-macos.mjs` signs with [rcodesign](https://github.com/indygreg/apple-platform-rs) and makes the DMGs with [libdmg-hfsplus](https://github.com/mozilla/libdmg-hfsplus). Before changing that script or the versions of these tools, check a dry run's artifacts on a Mac with `codesign --verify --deep --strict` and `hdiutil verify`.
+
+The window blur addon needs Apple's SDK, so its build is committed in `apps/desktop/native/window-material/prebuilt`. After changing `WindowMaterial.m`, run `node apps/desktop/scripts/build-window-material-addon.mjs` on a Mac and commit the result. A test fails if the committed build is older than the source.
+
 ## macOS without a Developer ID
 
 The release contains a signed app, unsigned DMGs, and signed app ZIPs for updates. Squirrel.Mac checks the new app against the installed app's designated code-signing requirement. The signing identity must stay the same across versions. An ad-hoc signature (`codesign -s -`) changes with the app's contents and cannot replace this identity. Do not re-sign a downloaded copy: that breaks the link to the next update.
 
 A self-signed certificate is enough to establish update continuity, but Apple does not trust it as a Developer ID certificate. The app is not notarized. Download the correct DMG from the GitHub Release, compare its SHA-256 with `SHA256SUMS`, copy `Prism.app` into Applications, then try to open it. If macOS blocks it and you trust the source, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445) in **System Settings → Privacy & Security**. Do not disable Gatekeeper system-wide.
 
-To make a new code-signing identity for CI, create one self-signed code-signing certificate with its private key and export them together to a password-protected PKCS#12 file. If exporting with OpenSSL 3, use `openssl pkcs12 -export -legacy`: macOS `security import` rejects its default PKCS#12 encryption. Store that file only in the `MAC_CSC_LINK` secret as base64, and store its export password in `MAC_CSC_KEY_PASSWORD`. Before releasing, confirm that both the old and new signed apps pass `codesign --verify --deep --strict` and that the new app satisfies the old app's designated requirement. Losing or rotating this private key breaks automatic updates from previously installed builds.
+To make a new code-signing identity for CI, create one self-signed code-signing certificate with its private key and export them together to a password-protected PKCS#12 file. If exporting with OpenSSL 3, use `openssl pkcs12 -export -legacy`, so that the file can also be imported into a macOS keychain. Store that file only in the `MAC_CSC_LINK` secret as base64, and store its export password in `MAC_CSC_KEY_PASSWORD`. Before releasing, confirm that both the old and new signed apps pass `codesign --verify --deep --strict` and that the new app satisfies the old app's designated requirement. Losing or rotating this private key breaks automatic updates from previously installed builds.
 
 ## Update trust
 
