@@ -45,7 +45,7 @@ func TestCompactionTurnLeavesOutMedia(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := &compactionUpstream{wire: wire}
-			rec := postJSON(t, compactionServer(t, u), "/v1/responses", fmt.Sprintf(`{"model":"p1/m","input":[%s,{"type":"compaction_trigger"}]}`, mediaHistory))
+			rec := postJSON(t, compactionServer(t, u), "/v1/responses", fmt.Sprintf(`{"model":"p1/m","tools":[{"type":"video_read","execution":"client"}],"input":[%s,{"type":"compaction_trigger"}]}`, mediaHistory))
 			reply := compactionReplyOf(t, rec.Body.String(), false)
 			if rec.Code != http.StatusOK || reply.Status != "completed" || len(reply.Output) != 1 || len(u.sent) != 1 {
 				t.Fatalf("status %d, %d upstream requests, reply = %s", rec.Code, len(u.sent), rec.Body)

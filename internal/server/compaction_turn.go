@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 
 	"github.com/deLiseLINO/prism/internal/account"
 	"github.com/deLiseLINO/prism/internal/canon"
@@ -29,6 +30,10 @@ type compactionTurnRunner struct{ inner provider.Runner }
 func (r compactionTurnRunner) Run(ctx context.Context, req provider.RunRequest, sink provider.Sink) error {
 	if req.Target.Wire == provider.WireCodex {
 		req.Request.Input = withoutMedia(req.Request.Input, req.Target.ImageInput)
+		req.Request.Tools = slices.DeleteFunc(slices.Clone(req.Request.Tools), func(t canon.Tool) bool {
+			_, videoRead := t.(canon.VideoReadTool)
+			return videoRead
+		})
 		return r.inner.Run(ctx, req, sink)
 	}
 	req.Request = summaryRequest(req.Request)
