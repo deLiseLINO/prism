@@ -126,7 +126,9 @@ var routeMethods = map[string]string{
 	"/v1/images/edits":          http.MethodPost,
 }
 
-const maxRequestBodyBytes = 64 << 20
+// maxRequestBodyBytes holds the 64 MiB of decoded sound OpenAI takes in one
+// request, as base64 and with frames and text beside it.
+const maxRequestBodyBytes = 128 << 20
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

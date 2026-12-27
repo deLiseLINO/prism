@@ -560,16 +560,10 @@ func validateSchema(v any, path string) error {
 		}
 	}
 	if required, ok := m["required"].([]any); ok {
-		props, _ := m["properties"].(map[string]any)
+		// A name missing from properties passes: upstreams take such schemas.
 		for _, r := range required {
-			name, ok := r.(string)
-			if !ok {
+			if _, ok := r.(string); !ok {
 				return fmt.Errorf("%s.required entries must be strings", path)
-			}
-			if props != nil {
-				if _, ok := props[name]; !ok {
-					return fmt.Errorf("%s.required name %q is missing from properties", path, name)
-				}
 			}
 		}
 	}
@@ -1051,6 +1045,9 @@ func audioFrom(part map[string]any) (canon.AudioContent, error) {
 	if err != nil {
 		return canon.AudioContent{}, err
 	}
+	if payload == "" {
+		return canon.AudioContent{}, fmt.Errorf("data URL has no payload")
+	}
 	format, _ := part["format"].(map[string]any)
 	if format["type"] == "audio/pcm" || strings.HasPrefix(mimeType, "audio/pcm") {
 		return canon.AudioContent{}, fmt.Errorf("raw PCM is not supported, send the sound as WAV")
@@ -1296,6 +1293,8 @@ func (g *Ingress) unmappedFrom(root map[string]any) {
 func factsFrom(hr *http.Request) (execution.Facts, error) {
 	fwd := http.Header{}
 	if v := strings.TrimSpace(hr.Header.Get("session_id")); v != "" {
+		fwd.Set("x-session-id", v)
+	} else if v := strings.TrimSpace(hr.Header.Get("x-session-id")); v != "" {
 		fwd.Set("x-session-id", v)
 	}
 	if v := strings.TrimSpace(hr.Header.Get("originator")); v != "" {

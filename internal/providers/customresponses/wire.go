@@ -256,7 +256,6 @@ func inputFrom(items []canon.Item) ([]any, error) {
 			}
 			out = append(out, inputItem{Type: "message", Role: roleWire(m.Role), Content: parts})
 		case canon.ReasoningItem:
-			id := itemIDWithPrefix(m.ID, "rs_")
 			if m.State.Store != canon.StoreWire || m.State.Key == "" {
 				continue
 			}
@@ -264,9 +263,10 @@ func inputFrom(items []canon.Item) ([]any, error) {
 			for _, part := range m.Summary {
 				summary = append(summary, contentPart{Type: "summary_text", Text: part.Text})
 			}
+			// The upstream checks that the encrypted payload belongs to the
+			// id, and clients know the item under an id Prism minted.
 			out = append(out, inputItem{
 				Type:             "reasoning",
-				ID:               id,
 				Summary:          &summary,
 				EncryptedContent: m.State.Key,
 			})

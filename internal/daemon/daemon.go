@@ -498,10 +498,10 @@ func integrationModels(m *config.Manager) func() []integrations.Model {
 }
 
 // daemonResponsesAPI is the api a client uses for a model on a Responses
-// upstream. Chat Completions serves them all except for sound in tool results
-// and the video_read tool, which only a Responses request can carry.
+// upstream. Chat Completions serves them all, except for the video_read tool,
+// which only a Responses request can carry.
 func daemonResponsesAPI(m integrations.Model) string {
-	if m.AudioInput || m.VideoInput {
+	if m.VideoInput {
 		return "openai-responses"
 	}
 	return ""

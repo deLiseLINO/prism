@@ -8,7 +8,7 @@ func TestSplit(t *testing.T) {
 		{"payload is not decoded", "data:video/mp4;base64,Zm9=", "video/mp4", "Zm9=", ""},
 		{"remote file", "https://example.com/a.wav", "", "", "not a data URL"},
 		{"no comma", "data:audio/wav;base64", "", "", "data URL has no payload"},
-		{"empty payload", "data:audio/wav;base64,", "", "", "data URL has no payload"},
+		{"empty payload", "data:audio/wav;base64,", "audio/wav", "", ""},
 		{"percent-encoded payload", "data:audio/wav,RIFF%20", "", "", "data URL is not base64"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

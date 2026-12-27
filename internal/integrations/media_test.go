@@ -5,14 +5,14 @@ import (
 	"testing"
 )
 
-// mediaModels are named with prefix. chat and plainResponses are the apis of the
-// two models whose api depends on the layout.
-func mediaModels(prefix, chat, plainResponses string) []Model {
+// mediaModels are named with prefix. chat and responses are the apis of the
+// models whose api depends on the layout.
+func mediaModels(prefix, chat, responses string) []Model {
 	high := []string{"high"}
 	return []Model{
 		{ID: prefix + "chat", Name: prefix + "chat", API: chat, ReasoningEfforts: high, AudioInput: true, VideoInput: true},
-		{ID: prefix + "plain", Name: prefix + "plain", API: plainResponses, ReasoningEfforts: high},
-		{ID: prefix + "sound", Name: prefix + "sound", API: apiResponses, ReasoningEfforts: high, AudioInput: true},
+		{ID: prefix + "plain", Name: prefix + "plain", API: responses, ReasoningEfforts: high},
+		{ID: prefix + "sound", Name: prefix + "sound", API: responses, ReasoningEfforts: high, AudioInput: true},
 		{ID: prefix + "tool", Name: prefix + "tool", API: apiResponses, ReasoningEfforts: high, ImageInput: true, AudioInput: true, VideoInput: true},
 	}
 }
@@ -42,7 +42,6 @@ func ompMediaModels(prefix string) string {
         $thinking
       - id: @sound
         name: @sound
-        api: openai-responses
         input:
           - text
           - audio
@@ -69,7 +68,7 @@ func TestOmpMediaModels(t *testing.T) {
 		return "  " + name + ":\n    baseUrl: " + base + "\n    api: openai-completions\n    apiKey: " + key + "\n    auth: apiKey\n"
 	}
 	loopback := "http://127.0.0.1:" + itoa(testPort)
-	directModels := strings.Replace(ompMediaModels(""), "name: plain\n", "name: plain\n        api: openai-responses\n", 1)
+	directModels := strings.NewReplacer("name: plain\n", "name: plain\n        api: openai-responses\n", "name: sound\n", "name: sound\n        api: openai-responses\n").Replace(ompMediaModels(""))
 	for _, c := range []struct {
 		name   string
 		layout Layout

@@ -220,6 +220,13 @@ func TestForwardHeadersBuildFacts(t *testing.T) {
 	}
 }
 
+func TestSessionHeaderOfOmpIsForwarded(t *testing.T) {
+	_, facts, _ := mustParse(t, `{"model": "gpt-5.3", "input": "hi"}`, map[string]string{"x-session-id": "sess_omp"})
+	if v, ok := facts.Forward.Get(execution.ForwardSessionID); !ok || v != "sess_omp" {
+		t.Fatalf("forward session: %q %v", v, ok)
+	}
+}
+
 func TestParentThreadFallback(t *testing.T) {
 	_, facts, _ := mustParse(t, `{"model": "gpt-5.3", "input": "hi"}`, map[string]string{
 		"x-codex-parent-thread-id": "thread_parent_81b",
@@ -308,7 +315,6 @@ func TestToolSchemaValidation(t *testing.T) {
 		name   string
 		params string
 	}{
-		{"required not in properties", `{"type": "object", "properties": {"a": {"type": "string"}}, "required": ["b"]}`},
 		{"unknown type", `{"type": "integerx"}`},
 		{"non-object parameters", `[]`},
 		{"bad properties entry", `{"type": "object", "properties": {"a": "nope"}}`},

@@ -14,7 +14,7 @@ func Split(url string) (mimeType, payload string, err error) {
 		return "", "", errors.New("not a data URL")
 	}
 	meta, payload, ok := strings.Cut(rest, ",")
-	if !ok || payload == "" {
+	if !ok {
 		return "", "", errors.New("data URL has no payload")
 	}
 	mimeType, ok = strings.CutSuffix(meta, ";base64")

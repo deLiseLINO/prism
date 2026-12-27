@@ -478,6 +478,9 @@ func contentFrom(msgIdx int, raw json.RawMessage) ([]canon.Content, error) {
 				return nil, missing(field + ".video_url")
 			}
 			mimeType, payload, err := dataurl.Split(p.VideoURL.URL)
+			if err == nil && payload == "" {
+				err = fmt.Errorf("data URL has no payload")
+			}
 			if err != nil {
 				return nil, invalid(field+".video_url.url", err)
 			}

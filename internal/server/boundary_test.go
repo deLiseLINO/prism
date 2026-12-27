@@ -120,7 +120,7 @@ func TestBodyLimitExactBoundaryAllowed(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code == http.StatusRequestEntityTooLarge {
-		t.Fatalf("exactly 64 MiB body rejected with 413")
+		t.Fatalf("body at the limit rejected with 413")
 	}
 }
 

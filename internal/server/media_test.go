@@ -14,9 +14,13 @@ import (
 	"github.com/deLiseLINO/prism/internal/routing"
 )
 
+// encryptedStep is the reasoning that led to the video call.
+const encryptedStep = "c3RlcA=="
+
 const mediaHistory = `{"role":"user","content":[{"type":"input_text","text":"watch this"},{"type":"input_audio","audio_url":"data:audio/wav;base64,QVVESU8="},{"type":"input_video_reference","execution":"client","video_id":"vid_1"}]},` +
 	`{"type":"function_call","call_id":"f1","name":"listen","arguments":"{}"},` +
 	`{"type":"function_call_output","call_id":"f1","output":[{"type":"input_audio","audio_url":"data:audio/wav;base64,VE9PTA=="}]},` +
+	`{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"` + encryptedStep + `"},` +
 	`{"type":"video_read_call","id":"vr_1","call_id":"v1","video_id":"vid_1"},` +
 	`{"type":"video_read_call_output","call_id":"v1","output":[]}`
 
@@ -27,7 +31,7 @@ func checkCompactedMedia(t *testing.T, sent string) {
 			t.Errorf("compaction request lacks %q: %s", want, sent)
 		}
 	}
-	for _, extra := range []string{"QVVESU8=", "VE9PTA==", "vid_1", "video_read"} {
+	for _, extra := range []string{"QVVESU8=", "VE9PTA==", "vid_1", "video_read", encryptedStep} {
 		if strings.Contains(sent, extra) {
 			t.Errorf("compaction request carries %q: %s", extra, sent)
 		}

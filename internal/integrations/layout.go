@@ -88,7 +88,7 @@ func (p LayoutProvider) throughDaemon() LayoutProvider {
 		m := &p.Models[i]
 		m.ID = m.Name
 		m.ThinkingBudget = false
-		if m.API != apiMessages && !(m.API == apiResponses && (m.AudioInput || m.VideoInput)) {
+		if m.API != apiMessages && !(m.API == apiResponses && m.VideoInput) {
 			m.API = ""
 		}
 	}

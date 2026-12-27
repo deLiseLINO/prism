@@ -55,8 +55,8 @@ func TestReconcileStoresListedMedia(t *testing.T) {
 	}
 }
 
-// A client reaches a media model on a Responses upstream over the Responses
-// API: Chat Completions cannot carry its sound in tool results or video_read.
+// A client reaches a model with video on a Responses upstream over the
+// Responses API: Chat Completions cannot carry video_read.
 func TestClientModelsCarryMedia(t *testing.T) {
 	on := boolPtr(true)
 	m, err := config.Open(filepath.Join(t.TempDir(), "prism.json"))
@@ -103,7 +103,7 @@ func TestClientModelsCarryMedia(t *testing.T) {
 	throughDaemon := map[string]facts{
 		"chat":   {"", true, true},
 		"claude": {"anthropic-messages", false, false},
-		"listed": {"openai-responses", true, false},
+		"listed": {"", true, false},
 		"plain":  {"", false, false},
 		"tool":   {"openai-responses", true, true},
 	}

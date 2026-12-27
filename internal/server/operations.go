@@ -834,7 +834,8 @@ func compactionTurnInput(input []canon.Item) []canon.Item {
 
 // withoutMedia replaces sound, video and, unless keepImages, images with a
 // text marker. The steps of a video_read exchange are dropped: they mean
-// nothing without the frames.
+// nothing without the frames, and neither does the reasoning that led to a
+// call: an upstream refuses reasoning whose next item is gone.
 func withoutMedia(input []canon.Item, keepImages bool) []canon.Item {
 	strip := func(parts []canon.Content) []canon.Content {
 		content := make([]canon.Content, len(parts))
@@ -868,6 +869,12 @@ func withoutMedia(input []canon.Item, keepImages bool) []canon.Item {
 			}
 			out = append(out, v)
 		case canon.VideoReadItem:
+			for len(out) > 0 {
+				if _, ok := out[len(out)-1].(canon.ReasoningItem); !ok {
+					break
+				}
+				out = out[:len(out)-1]
+			}
 		default:
 			out = append(out, item)
 		}
