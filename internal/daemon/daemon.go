@@ -126,6 +126,7 @@ type listedModel struct {
 	Image         *bool
 	Audio         *bool
 	Video         *bool
+	VideoRead     bool
 	Kind          config.ModelKind
 }
 
@@ -156,7 +157,7 @@ func (m modelSyncer) RemoteModels(ctx context.Context, id string, p config.Provi
 	}
 	out := make([]management.ListedModel, len(rows))
 	for i, row := range rows {
-		out[i] = management.ListedModel{ID: row.ID, ContextWindow: row.ContextWindow, MaxOutput: row.MaxOutput, Image: row.Image, Audio: row.Audio, Video: row.Video, Kind: row.Kind}
+		out[i] = management.ListedModel{ID: row.ID, ContextWindow: row.ContextWindow, MaxOutput: row.MaxOutput, Image: row.Image, Audio: row.Audio, Video: row.Video, VideoRead: row.VideoRead, Kind: row.Kind}
 	}
 	return management.ModelListing{Models: out}, nil
 }

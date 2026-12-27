@@ -11,26 +11,31 @@ func TestResolveMediaInput(t *testing.T) {
 		name           string
 		wire           Wire
 		manual, listed *bool
+		videoRead      bool
 		audio, video   bool
 	}{
-		{"listed", WireOpenAIChat, nil, on, true, true},
-		{"listed on google", WireGoogle, nil, on, true, true},
-		{"listed off", WireOpenAIChat, nil, off, false, false},
-		{"no answer", WireOpenAIChat, nil, nil, false, false},
-		{"manual off beats listing", WireOpenAIChat, off, on, false, false},
-		{"manual on beats listing", WireOpenAIChat, on, off, true, true},
-		// The listing says nothing about the video_read tool.
-		{"listed on responses", WireOpenAIResponses, nil, on, true, false},
-		{"manual on responses", WireOpenAIResponses, on, off, true, true},
-		{"messages carries no media", WireAnthropicMessages, on, on, false, false},
-		{"codex carries no media", WireCodex, on, on, false, false},
+		{"listed", WireOpenAIChat, nil, on, false, true, true},
+		{"listed on google", WireGoogle, nil, on, false, true, true},
+		{"listed off", WireOpenAIChat, nil, off, false, false, false},
+		{"no answer", WireOpenAIChat, nil, nil, false, false, false},
+		{"manual off beats listing", WireOpenAIChat, off, on, false, false, false},
+		{"manual on beats listing", WireOpenAIChat, on, off, false, true, true},
+		// Naming video says nothing about the video_read tool.
+		{"listed on responses", WireOpenAIResponses, nil, on, false, true, false},
+		{"listed with video_read on responses", WireOpenAIResponses, nil, on, true, true, true},
+		{"manual off beats video_read", WireOpenAIResponses, off, on, true, false, false},
+		// The same model on chat has no way to take the file.
+		{"listed with video_read on chat", WireOpenAIChat, nil, on, true, true, false},
+		{"manual on responses", WireOpenAIResponses, on, off, false, true, true},
+		{"messages carries no media", WireAnthropicMessages, on, on, false, false, false},
+		{"codex carries no media", WireCodex, on, on, false, false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			doc := Document{Providers: map[string]Provider{"p": {
 				Wire:          c.wire,
 				ModelSettings: map[string]ModelSettings{"m": {AudioInput: c.manual, VideoInput: c.manual}},
-				Discovered:    map[string]DiscoveredFacts{"m": {Audio: c.listed, Video: c.listed}},
+				Discovered:    map[string]DiscoveredFacts{"m": {Audio: c.listed, Video: c.listed, VideoRead: c.videoRead}},
 			}}}
 			if audio, video := doc.ResolveAudioInput("p", "m"), doc.ResolveVideoInput("p", "m"); audio != c.audio || video != c.video {
 				t.Fatalf("audio = %v, video = %v; want %v, %v", audio, video, c.audio, c.video)

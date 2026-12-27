@@ -678,7 +678,7 @@ func (s *Server) mergeRefresh(id, baseURL string, listing ModelListing) (int, er
 	kept := make([]ListedModel, len(p.SyncedModels))
 	for i, model := range p.SyncedModels {
 		facts := p.Discovered[model]
-		kept[i] = ListedModel{ID: model, ContextWindow: facts.ContextWindow, MaxOutput: facts.MaxOutput, Image: facts.Image, Audio: facts.Audio, Video: facts.Video, Kind: facts.Kind}
+		kept[i] = ListedModel{ID: model, ContextWindow: facts.ContextWindow, MaxOutput: facts.MaxOutput, Image: facts.Image, Audio: facts.Audio, Video: facts.Video, VideoRead: facts.VideoRead, Kind: facts.Kind}
 	}
 	before, err := json.Marshal(snap.Config)
 	if err != nil {
@@ -966,8 +966,9 @@ func discoveredFromList(remote []ListedModel) map[string]config.DiscoveredFacts 
 			v := *row.Video
 			facts.Video = &v
 		}
+		facts.VideoRead = row.VideoRead
 		facts.Kind = row.Kind
-		if facts.ContextWindow == nil && facts.MaxOutput == nil && facts.Image == nil && facts.Audio == nil && facts.Video == nil && facts.Kind == "" {
+		if facts.ContextWindow == nil && facts.MaxOutput == nil && facts.Image == nil && facts.Audio == nil && facts.Video == nil && !facts.VideoRead && facts.Kind == "" {
 			continue
 		}
 		out[row.ID] = facts

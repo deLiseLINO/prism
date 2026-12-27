@@ -20,6 +20,8 @@ func TestReconcileStoresListedMedia(t *testing.T) {
 		{"id":"top","input_modalities":["text","audio","video"]},
 		{"id":"arch","architecture":{"input_modalities":["text","audio"]}},
 		{"id":"text","input_modalities":["text"]},
+		{"id":"tool","input_modalities":["text","image","audio","video"],"supports_video_read":true},
+		{"id":"odd","supports_video_read":"yes"},
 		{"id":"silent"}
 	]}`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,6 +40,7 @@ func TestReconcileStoresListedMedia(t *testing.T) {
 		"top":  {Image: off, Audio: on, Video: on},
 		"arch": {Image: off, Audio: on, Video: off},
 		"text": {Image: off, Audio: off, Video: off},
+		"tool": {Image: on, Audio: on, Video: on, VideoRead: true},
 	}
 	env.reconcileOnce(context.Background())
 	if got := mgr.Get().Config.Providers["edge"].Discovered; !reflect.DeepEqual(got, want) {

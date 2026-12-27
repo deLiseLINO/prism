@@ -282,12 +282,15 @@ type ModelKind string
 const ModelKindImage ModelKind = "image"
 
 type DiscoveredFacts struct {
-	ContextWindow *int      `json:"contextWindow,omitempty"`
-	MaxOutput     *int      `json:"maxOutput,omitempty"`
-	Image         *bool     `json:"image,omitempty"`
-	Audio         *bool     `json:"audio,omitempty"`
-	Video         *bool     `json:"video,omitempty"`
-	Kind          ModelKind `json:"kind,omitempty"`
+	ContextWindow *int  `json:"contextWindow,omitempty"`
+	MaxOutput     *int  `json:"maxOutput,omitempty"`
+	Image         *bool `json:"image,omitempty"`
+	Audio         *bool `json:"audio,omitempty"`
+	Video         *bool `json:"video,omitempty"`
+	// VideoRead is set for a model whose Responses API runs the video_read
+	// tool.
+	VideoRead bool      `json:"videoRead,omitempty"`
+	Kind      ModelKind `json:"kind,omitempty"`
 }
 
 func (d *DiscoveredFacts) UnmarshalJSON(b []byte) error {
@@ -297,12 +300,13 @@ func (d *DiscoveredFacts) UnmarshalJSON(b []byte) error {
 		Image         *bool     `json:"image"`
 		Audio         *bool     `json:"audio"`
 		Video         *bool     `json:"video"`
+		VideoRead     bool      `json:"videoRead"`
 		Kind          ModelKind `json:"kind"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	d.Image, d.Audio, d.Video = raw.Image, raw.Audio, raw.Video
+	d.Image, d.Audio, d.Video, d.VideoRead = raw.Image, raw.Audio, raw.Video, raw.VideoRead
 	if raw.ContextWindow != nil && *raw.ContextWindow > 0 {
 		d.ContextWindow = raw.ContextWindow
 	}
@@ -501,10 +505,14 @@ func (d Document) ResolveVideoInput(providerID, model string) bool {
 
 // ResolveVideoFallback is the video input without the manual override. On the
 // Responses wire video goes through the video_read tool, and a listing that
-// names video does not promise that tool.
+// only names video does not promise that tool. A model listed with the tool
+// takes video through it alone, so the other wires leave video off.
 func (d Document) ResolveVideoFallback(providerID, model string) bool {
-	on := d.Providers[providerID].Discovered[model].Video
-	return on != nil && *on && d.ResolveWire(providerID, model) != WireOpenAIResponses
+	facts := d.Providers[providerID].Discovered[model]
+	if d.ResolveWire(providerID, model) == WireOpenAIResponses {
+		return facts.VideoRead
+	}
+	return facts.Video != nil && *facts.Video && !facts.VideoRead
 }
 
 // carriesMedia reports whether requests on w can hold sound and video.
