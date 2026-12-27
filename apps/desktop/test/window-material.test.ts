@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
@@ -56,5 +58,13 @@ describe('createWindowMaterialApplier', () => {
     const window = fakeWindow()
     expect(apply(window, { material: 'translucent', blurRadius: 20 })).toBe(false)
     expect(window.setVibrancy).toHaveBeenLastCalledWith(MAC_WINDOW_VIBRANCY)
+  })
+})
+
+describe('prebuilt addon', () => {
+  it('was built from the current source', () => {
+    const native = new URL('../native/window-material/', import.meta.url)
+    const source = createHash('sha256').update(readFileSync(new URL('WindowMaterial.m', native))).digest('hex')
+    expect(readFileSync(new URL('prebuilt/source.sha256', native), 'utf8').trim()).toBe(source)
   })
 })

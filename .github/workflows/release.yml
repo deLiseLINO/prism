@@ -167,14 +167,12 @@ jobs:
           retention-days: 1
 
   build-macos:
-    name: macOS ${{ matrix.arch }}
+    name: macOS
     needs: preflight
-    runs-on: macos-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x64]
+    # Linux on purpose: GitHub's Mac runners often take minutes to start or
+    # never do. scripts/package-macos.mjs signs and packs without a Mac.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -187,16 +185,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Cache downloaded Electron
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/Library/Caches/electron
-          key: electron-darwin-${{ matrix.arch }}-38.8.6
-      - run: npm ci
-      - run: npm run build --workspace @prism/desktop
-        env:
-          PRISM_RELEASE_TAG: v${{ needs.preflight.outputs.version }}
-          PRISM_DAEMON_TARGETS: prism-darwin-arm64,prism-darwin-amd64
       - name: Require macOS update signing identity
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -206,55 +194,47 @@ jobs:
             echo "::error::configure a persistent macOS code-signing identity before building updates"
             exit 1
           fi
-      - name: Import macOS update signing identity
-        timeout-minutes: 2
+      - name: Install macOS signing and disk image tools
+        env:
+          RCODESIGN_SHA256: dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+          LIBDMG_COMMIT: fa1f1561cad074f5bd75811d3914a4d6191679e1
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y hfsprogs zlib1g-dev libbz2-dev liblzma-dev libssl-dev > /dev/null
+          tools="$RUNNER_TEMP/macos-tools"
+          mkdir -p "$tools/bin"
+          curl -fsSL -o "$tools/rcodesign.tar.gz" https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          echo "$RCODESIGN_SHA256  $tools/rcodesign.tar.gz" | sha256sum --check
+          tar -xzf "$tools/rcodesign.tar.gz" -C "$tools/bin" --strip-components=1
+          git init -q "$tools/libdmg"
+          git -C "$tools/libdmg" fetch -q --depth 1 https://github.com/mozilla/libdmg-hfsplus "$LIBDMG_COMMIT"
+          git -C "$tools/libdmg" checkout -q FETCH_HEAD
+          cmake -S "$tools/libdmg" -B "$tools/build" -DCMAKE_BUILD_TYPE=Release > /dev/null
+          cmake --build "$tools/build" -j4 > /dev/null
+          cp "$tools/build/dmg/dmg" "$tools/build/hfs/hfsplus" "$tools/bin/"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm run build --workspace @prism/desktop
+        env:
+          PRISM_RELEASE_TAG: v${{ needs.preflight.outputs.version }}
+          PRISM_DAEMON_TARGETS: prism-darwin-arm64,prism-darwin-amd64
+      - run: npx --workspace @prism/desktop electron-builder --mac dir --arm64 --x64 --publish never --config.mac.forceCodeSigning=false --config.extraMetadata.version=${{ needs.preflight.outputs.full_version }}
+        working-directory: apps/desktop
+      - name: Sign and pack
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-        run: |
-          keychain="$RUNNER_TEMP/prism-signing.keychain-db"
-          password=$(openssl rand -base64 32)
-          printf '%s' "$CSC_LINK" | base64 --decode > "$RUNNER_TEMP/prism-signing.p12"
-          security create-keychain -p "$password" "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security set-keychain-settings "$keychain"
-          security import "$RUNNER_TEMP/prism-signing.p12" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
-          openssl pkcs12 -legacy -in "$RUNNER_TEMP/prism-signing.p12" -clcerts -nokeys -passin env:CSC_KEY_PASSWORD -out "$RUNNER_TEMP/prism-signing.pem"
-          sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/prism-signing.pem"
-          rm "$RUNNER_TEMP/prism-signing.p12" "$RUNNER_TEMP/prism-signing.pem"
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          security find-identity -v -p codesigning "$keychain"
-          echo "CSC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
-      - run: npx --workspace @prism/desktop electron-builder --mac dmg zip --${{ matrix.arch }} --publish never --config.extraMetadata.version=${{ needs.preflight.outputs.full_version }}
-        working-directory: apps/desktop
-      - name: Verify signed macOS update package
-        env:
-          ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.preflight.outputs.full_version }}
         run: |
-          extracted=$(mktemp -d)
-          trap 'rm -rf "$extracted"' EXIT
-          if [ "$ARCH" = arm64 ]; then
-            built=apps/desktop/release/mac-arm64/Prism.app
-          else
-            built=apps/desktop/release/mac/Prism.app
-          fi
-          zip="apps/desktop/release/Prism-${VERSION}-${ARCH}.zip"
-          ditto -x -k "$zip" "$extracted"
-          app="$extracted/Prism.app"
-          requirement=$(codesign -d -r- "$built" 2>&1 | sed -n 's/^designated => //p')
-          if [[ "$requirement" != *'certificate leaf'* ]]; then
-            echo "::error::macOS identity does not bind updates to the signing certificate"
-            exit 1
-          fi
-          codesign --verify --deep --strict -R="$requirement" "$app"
+          pem="$RUNNER_TEMP/prism-signing.pem"
+          trap 'rm -f "$pem"' EXIT
+          (umask 077 && printf '%s' "$CSC_LINK" | base64 --decode | openssl pkcs12 -legacy -nodes -passin env:CSC_KEY_PASSWORD -out "$pem")
+          node apps/desktop/scripts/package-macos.mjs "$VERSION" "$pem"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: macos-${{ matrix.arch }}-artifacts
+          name: macos-artifacts
           path: |
             apps/desktop/release/*.dmg
-            apps/desktop/release/*.dmg.blockmap
             apps/desktop/release/*.zip
             apps/desktop/release/*.zip.blockmap
             apps/desktop/release/latest-mac.yml
@@ -331,24 +311,7 @@ jobs:
       - name: Stage release artifacts
         run: |
           mkdir -p dist-release
-          cp release-parts/linux-artifacts/* release-parts/windows-artifacts/* dist-release/
-          for arch in arm64 x64; do
-            cp "release-parts/macos-${arch}-artifacts/"*.dmg "release-parts/macos-${arch}-artifacts/"*.dmg.blockmap dist-release/
-            cp "release-parts/macos-${arch}-artifacts/"*.zip "release-parts/macos-${arch}-artifacts/"*.zip.blockmap dist-release/
-            cp "release-parts/macos-${arch}-artifacts/latest-mac.yml" "dist-release/latest-mac.yml.${arch}"
-          done
-          node --input-type=module <<'EOF'
-          import { readFile, writeFile, rm } from 'node:fs/promises'
-          import { parse, stringify } from 'yaml'
-          const parts = []
-          for (const arch of ['arm64', 'x64']) {
-            parts.push(parse(await readFile(`dist-release/latest-mac.yml.${arch}`, 'utf8')))
-            await rm(`dist-release/latest-mac.yml.${arch}`)
-          }
-          const files = parts.flatMap(info => info.files).filter(file => file.url.endsWith('.zip'))
-          if (files.length !== 2) throw new Error(`expected 2 macOS zip entries, got ${files.length}`)
-          await writeFile('dist-release/latest-mac.yml', stringify({ ...parts[0], files, path: files[0].url, sha512: files[0].sha512 }))
-          EOF
+          cp release-parts/linux-artifacts/* release-parts/windows-artifacts/* release-parts/macos-artifacts/* dist-release/
       - name: Assemble and verify update feed
         run: |
           node apps/desktop/scripts/assemble-update-feed.mjs dist-release update-feed "${{ needs.preflight.outputs.full_version }}"
