@@ -305,6 +305,7 @@ func cloneDocument(d Document) Document {
 		}
 		p.Discovery = cloneBool(p.Discovery)
 		p.AutoPromptCache = cloneBool(p.AutoPromptCache)
+		p.Direct = cloneBool(p.Direct)
 		if p.Pool != nil {
 			pool := *p.Pool
 			p.Pool = &pool

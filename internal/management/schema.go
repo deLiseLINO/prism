@@ -69,6 +69,7 @@ type Provider struct {
 	ModelSettings    map[string]config.ModelSettings   `json:"modelSettings,omitempty"`
 	Enabled          *bool                             `json:"enabled,omitempty"`
 	Discovery        *bool                             `json:"discovery,omitempty"`
+	Direct           *bool                             `json:"direct,omitempty"`
 	Pool             *config.PoolSettings              `json:"pool,omitempty"`
 	Wait             *config.WaitSettings              `json:"wait,omitempty"`
 	Credential       ProviderCredential                `json:"credential"`
@@ -201,6 +202,7 @@ type ProviderWrite struct {
 	ModelSettings      *map[string]config.ModelSettings `json:"modelSettings,omitempty"`
 	Enabled            *bool                            `json:"enabled,omitempty"`
 	Discovery          *bool                            `json:"discovery,omitempty"`
+	Direct             *bool                            `json:"direct,omitempty"`
 	Pool               *config.PoolSettings             `json:"pool,omitempty"`
 	Wait               *config.WaitSettings             `json:"wait,omitempty"`
 	Credential         string                           `json:"credential,omitempty"`
@@ -223,6 +225,7 @@ type ConnectPlan struct {
 	BaseURL          string             `json:"baseURL"`
 	FallbackBaseURLs []string           `json:"fallbackBaseURLs"`
 	EndpointMode     string             `json:"endpointMode"`
+	Direct           bool               `json:"direct"`
 	Models           []string           `json:"models"`
 	ModelWires       []ConnectModelWire `json:"modelWires"`
 	DefaultModel     string             `json:"defaultModel"`

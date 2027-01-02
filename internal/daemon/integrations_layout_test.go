@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/deLiseLINO/prism/internal/config"
@@ -36,6 +37,31 @@ func TestIntegrationLayoutFollowsTheFlags(t *testing.T) {
 	if layout := src(); layout.Split {
 		t.Fatalf("layout without flags: %+v", layout)
 	}
+	// A provider's own setting works without the flags, next to the shared
+	// provider; one that needs the daemon stays shared.
+	direct := func(ids ...string) integrations.Layout {
+		t.Helper()
+		snap := m.Get()
+		next := snap.Config
+		for id, p := range next.Providers {
+			p.Direct = nil
+			if slices.Contains(ids, id) {
+				p.Direct = new(true)
+			}
+			next.Providers[id] = p
+		}
+		if _, err := m.Update(next, snap.Generation); err != nil {
+			t.Fatal(err)
+		}
+		return src()
+	}
+	if layout := direct("chat", "mixed", "locked", "login", "off"); !layout.Split || !layout.Shared || len(layout.Providers) != 1 || layout.Providers[0].ID != "chat" || layout.Providers[0].Upstream == nil {
+		t.Fatalf("layout with a direct provider: %+v", layout)
+	}
+	if layout := direct("mixed"); layout.Split {
+		t.Fatalf("a provider that needs the daemon left the shared one: %+v", layout)
+	}
+	direct()
 	set := func(flags map[string]bool) map[string]integrations.LayoutProvider {
 		t.Helper()
 		snap := m.Get()
@@ -68,6 +94,19 @@ func TestIntegrationLayoutFollowsTheFlags(t *testing.T) {
 		up, direct := want[id]
 		if direct != (p.Upstream != nil) || direct && *p.Upstream != up {
 			t.Errorf("%s upstream = %+v, want %+v", id, p.Upstream, up)
+		}
+	}
+	snap := m.Get()
+	next := snap.Config
+	chat := next.Providers["chat"]
+	chat.Direct = new(false)
+	next.Providers["chat"] = chat
+	if _, err := m.Update(next, snap.Generation); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range src().Providers {
+		if p.ID == "chat" && p.Upstream != nil {
+			t.Error("chat bypasses the daemon although its own setting is off")
 		}
 	}
 	if models := got["chat"].Models; len(models) != 1 || models[0].ID != "m" || models[0].Name != "nice" {

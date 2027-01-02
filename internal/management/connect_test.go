@@ -113,6 +113,21 @@ func TestConnectAppliesProvider(t *testing.T) {
 	}
 }
 
+func TestConnectStoresTheDirectSetting(t *testing.T) {
+	env := newEnv(t)
+	link := connectLink("m1")
+	link.Direct = true
+	if got := decodeBody[ConnectResponse](t, postConnect(t, env, link.String(), true)); !got.Plan.Direct {
+		t.Fatalf("the dry run hides the direct connection: %+v", got.Plan)
+	}
+	if rec := postConnect(t, env, link.String(), false); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if !env.cfg.Get().Config.DirectProvider("edge") {
+		t.Fatal("the provider goes through the daemon")
+	}
+}
+
 func TestConnectFailoverLinkStoresNoMode(t *testing.T) {
 	env := newEnv(t)
 	link := connectLink("m1")

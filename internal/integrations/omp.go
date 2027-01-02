@@ -106,15 +106,16 @@ func writeOmpConfig(io FileIO, options OmpOptions, force bool) WriteOutcome {
 	}
 	unlock := lockMutation(options.ModelsPath)
 	defer unlock()
-	spec := NewOmpSpec(options.Port, models)
+	layout := layoutFrom(options.LayoutSource)
+	spec := NewOmpSpec(options.Port, layout.sharedModels(models))
 	if options.ImageModelsSource != nil {
-		spec.ImageModels = options.ImageModelsSource()
+		spec.ImageModels = layout.sharedModels(options.ImageModelsSource())
 	}
 	shared := func(current string) ConfigTransform {
 		return toTransform(UpsertProviderLeaf(current, "prism", spec))
 	}
 	config := ompProviderConfig(io, options.ModelsPath, "omp apply", options.Port)
-	return config.apply(layoutFrom(options.LayoutSource), shared, force, options.CrashBeforeRename)
+	return config.apply(layout, shared, force, options.CrashBeforeRename)
 }
 
 // ompProviderConfig describes models.yml and the files beside it where omp

@@ -13,13 +13,13 @@ import (
 )
 
 // integrationLayout tells the client integrations how to present the
-// providers, following the experimental flags. key reads the API key of a
-// custom provider.
+// providers, following the experimental flags and each provider's own direct
+// setting. key reads the API key of a custom provider.
 func integrationLayout(m *config.Manager, key func(id, ref string) (string, error)) func() integrations.Layout {
 	return func() integrations.Layout {
 		d := m.Get().Config
-		direct := d.Experimental[config.FlagDirectProviders]
-		if !direct && !d.Experimental[config.FlagSplitProviders] {
+		split := d.Experimental[config.FlagSplitProviders] || d.Experimental[config.FlagDirectProviders]
+		if !split && !d.AnyDirectProvider() {
 			return integrations.Layout{}
 		}
 		out := integrations.Layout{Split: true, Renames: map[string]string{}}
@@ -31,20 +31,37 @@ func integrationLayout(m *config.Manager, key func(id, ref string) (string, erro
 			}
 			out.Renames[r.From] = r.To
 		}
+		// Providers that stay under the shared one.
+		var rest []integrations.LayoutProvider
 		for _, id := range slices.Sorted(maps.Keys(d.Providers)) {
-			p := d.Providers[id]
-			if !p.IsEnabled() {
+			if !d.Providers[id].IsEnabled() {
 				continue
 			}
 			delete(out.Renames, id)
 			var up *integrations.Upstream
-			if direct {
+			if d.DirectProvider(id) {
 				up = directUpstream(d, id, key)
 			}
 			entry := layoutProvider(d, id, up)
-			if len(entry.Models)+len(entry.Images) > 0 {
+			switch {
+			case len(entry.Models)+len(entry.Images) == 0:
+			case split || up != nil:
 				out.Providers = append(out.Providers, entry)
+			default:
+				rest = append(rest, entry)
 			}
+		}
+		if split {
+			return out
+		}
+		if len(out.Providers) == 0 {
+			return integrations.Layout{}
+		}
+		// The shared provider needs a chat model, so providers with image
+		// models alone get their own entries.
+		out.Shared = slices.ContainsFunc(rest, func(p integrations.LayoutProvider) bool { return len(p.Models) > 0 })
+		if !out.Shared {
+			out.Providers = append(out.Providers, rest...)
 		}
 		return out
 	}

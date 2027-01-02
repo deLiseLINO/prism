@@ -195,6 +195,9 @@ type Provider struct {
 	// AutoPromptCache overrides the document's AutoPromptCache for this
 	// provider; nil follows it.
 	AutoPromptCache *bool `json:"autoPromptCache,omitempty"`
+	// Direct overrides FlagDirectProviders for this provider; nil follows it.
+	// On, clients that can hold several providers call it without the daemon.
+	Direct *bool `json:"direct,omitempty"`
 }
 
 func (p Provider) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
@@ -210,6 +213,25 @@ func (d Document) ResolveAutoPromptCache(providerID string) bool {
 		return *v
 	}
 	return d.AutoPromptCacheEnabled()
+}
+
+// DirectProvider reports whether clients should call providerID themselves
+// instead of going through the daemon.
+func (d Document) DirectProvider(providerID string) bool {
+	if v := d.Providers[providerID].Direct; v != nil {
+		return *v
+	}
+	return d.Experimental[FlagDirectProviders]
+}
+
+// AnyDirectProvider reports whether a provider's own setting makes it direct.
+func (d Document) AnyDirectProvider() bool {
+	for _, p := range d.Providers {
+		if p.Direct != nil && *p.Direct {
+			return true
+		}
+	}
+	return false
 }
 
 const DefaultContextWindow = 256000

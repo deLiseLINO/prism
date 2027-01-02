@@ -27,10 +27,25 @@ const sharedProvider = "prism"
 type Layout struct {
 	// Split writes one client provider per entry of Providers instead of the
 	// shared one.
-	Split     bool
+	Split bool
+	// Shared keeps the shared provider next to the split ones. It carries the
+	// models of every provider that Providers leaves out.
+	Shared    bool
 	Providers []LayoutProvider
 	// Renames maps the former id of a renamed provider to its current one.
 	Renames map[string]string
+}
+
+// sharedModels drops the models that providers of their own carry from the
+// ones the shared provider lists.
+func (l Layout) sharedModels(models []Model) []Model {
+	if !l.Shared {
+		return models
+	}
+	return slices.DeleteFunc(slices.Clone(models), func(m Model) bool {
+		id, _, _ := strings.Cut(m.Name, "/")
+		return slices.ContainsFunc(l.Providers, func(p LayoutProvider) bool { return p.ID == id })
+	})
 }
 
 // LayoutProvider is one provider of a split layout. The model ids carry no
@@ -136,6 +151,8 @@ var reservedProviders = func() map[string]bool {
 type layoutState struct {
 	Version   int                    `json:"version"`
 	Providers map[string]layoutEntry `json:"providers"`
+	// Shared tells that the shared provider stayed next to Providers.
+	Shared bool `json:"shared,omitempty"`
 	// AllModels is the pattern that selected every shared model before the
 	// split replaced it with one pattern per provider.
 	AllModels string `json:"allModels,omitempty"`
@@ -188,6 +205,7 @@ func planLayout(state layoutState, layout Layout, taken []string) layoutState {
 	if !layout.Split {
 		return next
 	}
+	next.Shared = layout.Shared
 	foreign := map[string]bool{}
 	for _, name := range taken {
 		if _, ours := state.Providers[name]; !ours {
@@ -325,7 +343,7 @@ func (c providerConfig) rollback(shared func(string) ConfigTransform, force bool
 // selections at the new names. The record on disk covers both sides while the
 // files change, so a pass that stopped halfway is completed by the next one.
 func (c providerConfig) move(state, next layoutState, renames map[string]string, write func() WriteOutcome) WriteOutcome {
-	both := layoutState{Providers: maps.Clone(state.Providers), AllModels: state.AllModels}
+	both := layoutState{Providers: maps.Clone(state.Providers), Shared: state.Shared, AllModels: state.AllModels}
 	if both.Providers == nil {
 		both.Providers = map[string]layoutEntry{}
 	}
@@ -382,11 +400,16 @@ func (c providerConfig) transform(current string, state, next layoutState, layou
 				return t
 			}
 		}
-		if t := c.remove(text, sharedProvider); !step(t) {
+		if !layout.Shared {
+			if t := c.remove(text, sharedProvider); !step(t) {
+				return t
+			}
+		}
+	}
+	if !layout.Split || layout.Shared {
+		if t := shared(text); !step(t) {
 			return t
 		}
-	} else if t := shared(text); !step(t) {
-		return t
 	}
 	for _, name := range slices.Sorted(maps.Keys(state.Providers)) {
 		if _, stays := next.Providers[name]; stays {
@@ -429,6 +452,10 @@ func (c providerConfig) managed(text string) (read ManagedRead, ok bool) {
 			read.Endpoint = &shared
 			break
 		}
+	}
+	if state.Shared && read.Endpoint == nil && slices.Contains(present, sharedProvider) {
+		read.Kind = ManagedPresent
+		read.Endpoint = c.endpoint(text, sharedProvider)
 	}
 	return read, read.Kind == ManagedPresent
 }

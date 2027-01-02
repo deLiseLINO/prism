@@ -103,6 +103,7 @@ func TestStringRoundTrip(t *testing.T) {
 		{ID: "router", Wire: "responses", Endpoints: []string{"http://10.0.0.1:8080/v1?a=b&c=d"}, Key: testKey},
 		{ID: "gw", Wire: "responses", Endpoints: []string{"http://10.0.0.1:8080/v1"}, Models: []string{"m1", "ns:m2"}, ModelWires: []ModelWire{{Model: "ns:m2", Wire: "messages"}, {Model: "m1", Wire: "chat"}}, Key: testKey},
 		{ID: "gw", Wire: "responses", Endpoints: []string{"http://10.0.0.1:8080/v1"}, ModelWires: []ModelWire{{Model: "m1", Wire: "chat"}}},
+		{ID: "gw", Wire: "chat", Endpoints: []string{"http://10.0.0.1:8080/v1"}, Direct: true, Models: []string{"m1"}, Key: testKey},
 	} {
 		raw := l.String()
 		got, err := Parse(raw)
@@ -141,6 +142,7 @@ func TestParseRejects(t *testing.T) {
 		{"relative endpoint", "prism://connect?v=1&id=edge&wire=chat&endpoint=/v1" + key, "not an absolute http or https URL"},
 		{"duplicate endpoint", "prism://connect?" + base + "&endpoint=http://10.0.0.1:8080/v1/" + key, "repeats another endpoint"},
 		{"bad mode", "prism://connect?" + base + "&mode=random" + key, "endpoint mode"},
+		{"bad direct", "prism://connect?" + base + "&direct=0" + key, "direct=1"},
 		{"unknown parameter", "prism://connect?" + base + "&modle=m1" + key, "unsupported parameter"},
 		{"bare fragment", "prism://connect?" + base + "&key=abc#", "fragment"},
 		{"repeated id", "prism://connect?" + base + "&id=gw" + key, "more than once"},

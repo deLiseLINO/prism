@@ -53,6 +53,8 @@ export interface ProviderView {
   readonly resolvedFacts?: Readonly<Record<string, ResolvedFacts>>
   readonly modelSettings?: Readonly<Record<string, ModelSettingsView>>
   readonly enabled?: boolean
+  // Overrides the directProviders flag for this provider; absent follows the flag.
+  readonly direct?: boolean
   readonly pool?: PoolSettingsView
   readonly wait?: WaitSettingsView
   readonly credential: { readonly state: 'set' | 'unset' | 'unknown'; readonly revision?: string }
@@ -166,6 +168,8 @@ export interface ConnectPlan {
   readonly baseURL: string
   readonly fallbackBaseURLs: readonly string[]
   readonly endpointMode: 'failover' | 'spread'
+  // Absent on daemons that do not know direct providers.
+  readonly direct?: boolean
   readonly models: readonly string[]
   readonly modelWires: readonly ConnectModelWire[]
   readonly defaultModel: string

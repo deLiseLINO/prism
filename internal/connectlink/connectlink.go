@@ -28,12 +28,14 @@ const errStart = "link must start with prism://connect or https://<host>/connect
 
 // Link is one provider definition. Endpoints[0] is the base URL; the rest
 // are fallback base URLs in order. ModelWires override Wire for single
-// models, in link order.
+// models, in link order. Direct makes clients call the provider themselves
+// instead of going through the daemon.
 type Link struct {
 	ID           string
 	Wire         string
 	Endpoints    []string
 	Spread       bool
+	Direct       bool
 	Models       []string
 	ModelWires   []ModelWire
 	DefaultModel string
@@ -48,7 +50,7 @@ type ModelWire struct {
 	Wire  string
 }
 
-var knownParams = []string{"v", "id", "wire", "endpoint", "mode", "model", "modelWire", "defaultModel", "key"}
+var knownParams = []string{"v", "id", "wire", "endpoint", "mode", "direct", "model", "modelWire", "defaultModel", "key"}
 
 var repeatableParams = []string{"endpoint", "model", "modelWire"}
 
@@ -146,6 +148,13 @@ func Parse(raw string) (Link, error) {
 		return Link{}, fmt.Errorf("endpoint mode %q is not supported, use failover or spread", mode)
 	}
 
+	if q.Has("direct") {
+		if q.Get("direct") != "1" {
+			return Link{}, errors.New("link has an unsupported direct value, use direct=1 or leave it out")
+		}
+		l.Direct = true
+	}
+
 	l.Models = q["model"]
 	if slices.Contains(l.Models, "") {
 		return Link{}, errors.New("link has an empty model")
@@ -218,6 +227,9 @@ func (l Link) String() string {
 	}
 	if l.Spread {
 		add("mode", string(config.EndpointModeSpread))
+	}
+	if l.Direct {
+		add("direct", "1")
 	}
 	for _, model := range l.Models {
 		add("model", model)
