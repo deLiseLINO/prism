@@ -70,6 +70,16 @@ describe('provider modal save', () => {
     expect(onSaved).toHaveBeenCalledWith('edge')
   })
 
+  it('saves only the direct connection when only its toggle moved', async () => {
+    const replace = vi.spyOn(api, 'replaceProvider').mockResolvedValue({ generation: 8, provider: { ...opened, direct: true } })
+    act(() => root.render(<ProviderModal existing={opened} generation={7} onCancel={vi.fn()} onSaved={vi.fn()} />))
+    const toggle = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]')
+    act(() => toggle?.click())
+    await clickSave()
+
+    expect(replace.mock.calls).toEqual([['edge', { id: 'edge', direct: true, expectedGeneration: 7 }]])
+  })
+
   it('names the field when another machine changed the same base URL', async () => {
     const now = { ...opened, baseURL: 'https://other.example/v1' }
     const replace = vi.spyOn(api, 'replaceProvider').mockRejectedValueOnce(new ApiError(409, 'stale_generation', 'moved on'))

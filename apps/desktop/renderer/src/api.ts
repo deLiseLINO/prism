@@ -310,6 +310,7 @@ export interface ProviderWrite {
   readonly syncedModels?: readonly string[] | null
   readonly modelSettings?: Readonly<Record<string, ModelSettingsView>> | null
   readonly enabled?: boolean | null
+  readonly direct?: boolean | null
   readonly pool?: PoolSettingsView | null
   readonly credential?: string | null
   readonly expectedGeneration: number

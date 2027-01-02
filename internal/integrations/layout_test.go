@@ -3,6 +3,7 @@ package integrations
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -119,11 +120,24 @@ func directLayout() Layout {
 	return layout
 }
 
+// besideLayout moves only gw out of the shared provider.
+func besideLayout() Layout {
+	layout := directLayout()
+	layout.Shared = true
+	layout.Providers = layout.Providers[1:2]
+	return layout
+}
+
 func canonical(text string) string {
 	if root, err := parseJSONObject(text); err == nil && root != nil {
 		return jsonComparable(text, root)
 	}
 	return text
+}
+
+// sameLines compares files whose provider blocks may stand in another order.
+func sameLines(a, b string) bool {
+	return slices.Equal(slices.Sorted(strings.Lines(a)), slices.Sorted(strings.Lines(b)))
 }
 
 // Every switch between the layouts must land on the same files, whatever
@@ -132,11 +146,15 @@ func TestLayoutSwitchesBothWays(t *testing.T) {
 	layout := Layout{}
 	for id, c := range layoutClients(t, &layout) {
 		t.Run(string(id), func(t *testing.T) {
-			layouts := []Layout{{}, splitLayout(), directLayout()}
+			layouts := []Layout{{}, splitLayout(), directLayout(), besideLayout()}
 			want := make([]map[string]string, len(layouts))
-			for _, i := range []int{0, 1, 0, 2, 0, 1, 2, 1, 1, 0, 2, 2, 0} {
+			reordered := false
+			for _, i := range []int{0, 1, 0, 2, 0, 1, 2, 1, 1, 0, 2, 2, 0, 3, 0, 3, 3, 1, 3, 2, 3, 0} {
 				layout = layouts[i]
 				c.mustApply(t)
+				// A provider that left the shared one alone keeps its place, and
+				// the ones that follow it out are written after it.
+				reordered = i != 0 && (reordered || i == 3)
 				got := c.snapshot(t)
 				if want[i] == nil {
 					want[i] = got
@@ -144,7 +162,7 @@ func TestLayoutSwitchesBothWays(t *testing.T) {
 				}
 				for name := range got {
 					// Merging a user edit into JSON may place a block differently.
-					if canonical(got[name]) != canonical(want[i][name]) {
+					if canonical(got[name]) != canonical(want[i][name]) && !(reordered && sameLines(got[name], want[i][name])) {
 						t.Fatalf("layout %d wrote a different %s:\n%s\nwant:\n%s", i, name, got[name], want[i][name])
 					}
 				}
@@ -213,6 +231,40 @@ func TestLayoutTranslatesModelSelections(t *testing.T) {
 		Pi:       {"settings.json": {`"defaultModel": "vendor/big-1"`}, "models.json": {`"baseUrl": "https://gw.example/v1"`}},
 		Hermes:   {"config.yaml": {"default: vendor/big-1\n  provider: gw", "api: https://gw.example/v1"}},
 	})
+}
+
+// A single direct provider leaves the shared one, which keeps the rest.
+func TestLayoutMovesOneProviderOut(t *testing.T) {
+	layout := besideLayout()
+	clients := layoutClients(t, &layout)
+	want := map[ID]map[string][]string{
+		Omp:      {"config.yml": {"default: gw/vendor/big-1:high # main", "smol: \"prism/edge/fast\""}, "models.yml": {"  prism:\n", "id: edge/fast", "  gw:\n", "baseUrl: https://gw.example/v1"}},
+		Opencode: {"opencode.json": {`"model": "gw/vendor/big-1"`, `"small_model": "prism/edge/fast#high"`, `"baseURL": "https://gw.example/v1"`, `"edge/fast"`}},
+		Pi:       {"settings.json": {`"defaultProvider": "gw"`, `["mine/*", "prism/*/*", "gw/**"]`}, "models.json": {`"prism"`, `"edge/fast"`}},
+		Hermes:   {"config.yaml": {"default: vendor/big-1\n  provider: gw", "- provider: prism\n    model: edge/fast"}},
+	}
+	for id, c := range clients {
+		c.mustApply(t)
+		for name, parts := range want[id] {
+			text := c.read(t, name)
+			for _, part := range parts {
+				if !strings.Contains(text, part) {
+					t.Errorf("%s %s lacks %q:\n%s", id, name, part, text)
+				}
+			}
+		}
+		// omp shows the direct provider's own model under that name.
+		if text := strings.ReplaceAll(c.read(t, c.config), "name: gw/big", ""); strings.Contains(text, "gw/big") {
+			t.Errorf("%s still lists the direct provider's model under the shared one:\n%s", id, text)
+		}
+	}
+	// A pattern the user removed stays removed.
+	pi := clients[Pi]
+	pi.write(t, "settings.json", strings.Replace(pi.read(t, "settings.json"), `, "gw/**"`, "", 1))
+	pi.mustApply(t)
+	if text := pi.read(t, "settings.json"); strings.Contains(text, "gw/**") {
+		t.Errorf("the next pass brought the pattern back:\n%s", text)
+	}
 }
 
 // The user's edits made while the providers are separate survive the way back,

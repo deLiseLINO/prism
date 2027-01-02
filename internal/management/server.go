@@ -469,6 +469,9 @@ func (s *Server) commitProvider(ctx context.Context, snap config.Snapshot, id st
 			next.Discovery = body.Discovery
 		}
 	}
+	if body.Direct != nil {
+		next.Direct = body.Direct
+	}
 	if body.Pool != nil {
 		next.Pool = body.Pool
 	}
@@ -1062,6 +1065,7 @@ func (s *Server) providerSummary(ctx context.Context, _ config.Document, id stri
 		ModelSettings:    p.ModelSettings,
 		Enabled:          p.Enabled,
 		Discovery:        p.Discovery,
+		Direct:           p.Direct,
 		Pool:             p.Pool,
 		Wait:             p.Wait,
 		Credential:       credential,

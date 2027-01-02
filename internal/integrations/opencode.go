@@ -369,7 +369,8 @@ func (o *OpencodeIntegration) applyWith(force bool) ApplyResult {
 	if o.imagesSrc != nil {
 		images = o.imagesSrc()
 	}
-	outcome := o.providerConfig(configPath, "opencode apply").apply(layoutFrom(o.layout), opencodeTransform(o.port, models, images), force, false)
+	layout := layoutFrom(o.layout)
+	outcome := o.providerConfig(configPath, "opencode apply").apply(layout, opencodeTransform(o.port, layout.sharedModels(models), layout.sharedModels(images)), force, false)
 	return ToApplyResult(o.id, outcome)
 }
 

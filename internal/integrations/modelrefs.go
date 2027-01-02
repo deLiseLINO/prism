@@ -32,16 +32,27 @@ type refNames struct {
 	to      map[string]string
 	entries map[string]layoutEntry
 	renames map[string]string
+	// fromShared and toShared tell that the shared provider stands next to
+	// the separate ones before and after the change.
+	fromShared, toShared bool
 	// allModels is the shared pattern the split patterns stand for.
 	allModels string
 }
 
 func newRefNames(state, next layoutState, renames map[string]string) *refNames {
-	n := &refNames{from: state.Providers, to: map[string]string{}, entries: next.Providers, renames: renames, allModels: state.AllModels}
+	n := &refNames{from: state.Providers, to: map[string]string{}, entries: next.Providers, renames: renames, fromShared: state.Shared, toShared: next.Shared, allModels: state.AllModels}
 	for name, e := range next.Providers {
 		n.to[e.ID] = name
 	}
 	return n
+}
+
+// currentID is the id a provider of the old record has now.
+func (n *refNames) currentID(e layoutEntry) string {
+	if current, renamed := n.renames[e.ID]; renamed {
+		return current
+	}
+	return e.ID
 }
 
 // model translates the model a client requests from provider. A selection
@@ -49,10 +60,7 @@ func newRefNames(state, next layoutState, renames map[string]string) *refNames {
 func (n *refNames) model(provider, model string) (string, string) {
 	id := ""
 	if e, ours := n.from[provider]; ours {
-		id = e.ID
-		if current, renamed := n.renames[id]; renamed {
-			id = current
-		}
+		id = n.currentID(e)
 		for name, requested := range e.Models {
 			if rest, ok := cutModel(model, requested); ok {
 				model = name + rest
@@ -98,15 +106,22 @@ func (n *refNames) selector(ref string) string {
 	return provider + "/" + model
 }
 
+func sharedPattern(provider, rest string) bool {
+	return provider == sharedProvider && (rest == "*" || rest == "**" || rest == "*/*" || rest == "*/**")
+}
+
 // patterns translates a list of model patterns. A pattern for every shared
 // model becomes one pattern per split provider, and back.
 func (n *refNames) patterns(list []string) []string {
+	if n.fromShared && n.toShared {
+		return n.patternsBesideShared(list)
+	}
 	out := make([]string, 0, len(list))
 	all := false
 	for _, ref := range list {
 		provider, rest, _ := strings.Cut(ref, "/")
 		_, ours := n.from[provider]
-		if ours && rest == "**" && n.allModels != "" || provider == sharedProvider && (rest == "*" || rest == "**" || rest == "*/*" || rest == "*/**") {
+		if ours && rest == "**" && n.allModels != "" || sharedPattern(provider, rest) {
 			if provider == sharedProvider {
 				n.allModels = ref
 			}
@@ -114,21 +129,57 @@ func (n *refNames) patterns(list []string) []string {
 				continue
 			}
 			all = true
-			if len(n.to) == 0 {
+			if len(n.to) == 0 || n.toShared {
 				out = append(out, n.allModels)
-				continue
 			}
-			names := make([]string, 0, len(n.to))
-			for _, name := range n.to {
-				names = append(names, name+"/**")
-			}
-			slices.Sort(names)
-			out = append(out, names...)
+			out = append(out, n.splitPatterns(nil)...)
 			continue
 		}
 		out = append(out, n.selector(ref))
 	}
 	return out
+}
+
+// patternsBesideShared keeps the patterns the user has, adds one for each
+// provider that left the shared one and drops those of the ones that returned.
+func (n *refNames) patternsBesideShared(list []string) []string {
+	before := map[string]bool{}
+	for _, e := range n.from {
+		before[n.currentID(e)] = true
+	}
+	all := slices.ContainsFunc(list, func(ref string) bool {
+		provider, rest, _ := strings.Cut(ref, "/")
+		return sharedPattern(provider, rest)
+	})
+	out := make([]string, 0, len(list))
+	for _, ref := range list {
+		provider, rest, _ := strings.Cut(ref, "/")
+		if sharedPattern(provider, rest) {
+			n.allModels = ref
+			out = append(append(out, ref), n.splitPatterns(before)...)
+			continue
+		}
+		if e, ours := n.from[provider]; ours && rest == "**" && all {
+			if _, split := n.to[n.currentID(e)]; !split {
+				continue
+			}
+		}
+		out = append(out, n.selector(ref))
+	}
+	return out
+}
+
+// splitPatterns lists a pattern for each split provider whose id is not in
+// except.
+func (n *refNames) splitPatterns(except map[string]bool) []string {
+	names := make([]string, 0, len(n.to))
+	for id, name := range n.to {
+		if !except[id] {
+			names = append(names, name+"/**")
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 var (

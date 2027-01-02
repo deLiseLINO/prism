@@ -235,7 +235,8 @@ func (p *PiIntegration) applyWith(force bool) ApplyResult {
 	}
 	unlock := lockMutation(configPath)
 	defer unlock()
-	outcome := p.providerConfig(configPath, "pi apply").apply(layoutFrom(p.layout), piTransform(p.port, models), force, false)
+	layout := layoutFrom(p.layout)
+	outcome := p.providerConfig(configPath, "pi apply").apply(layout, piTransform(p.port, layout.sharedModels(models)), force, false)
 	return ToApplyResult(p.id, outcome)
 }
 

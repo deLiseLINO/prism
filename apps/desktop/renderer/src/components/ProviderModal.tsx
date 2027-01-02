@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import type { ProviderView } from '@prism/contracts'
-import { Banner, Button, Field, TextInput } from './Ui'
+import { Banner, Button, Field, TextInput, Toggle } from './Ui'
 import { Dialog, DialogSection } from './Patterns'
 import { useTask, describeError } from '../useAsync'
 import { ApiError, api } from '../api'
 import { currentHost } from '../ActiveHost'
 import { EditConflict, editProvider, mergeField, saveConfig, withProvider } from '../configEdits'
 import { WIRE_CHOICES, wireLabel } from '../wires'
+import { useExperimentalFlags } from '../experimental'
 import { RenameChanges, useRenameDraft } from './ProviderRename'
 
 const BASE_URL_WIRES: readonly string[] = ['responses', 'messages', 'chat', 'google']
@@ -24,6 +25,10 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
   const [wire, setWire] = useState<string>(existing?.wire ?? 'responses')
   const [baseURL, setBaseURL] = useState(existing?.baseURL ?? '')
   const [apiKey, setApiKey] = useState('')
+  const { flags } = useExperimentalFlags()
+  const savedDirect = existing?.direct ?? flags.directProviders
+  // null until the toggle leaves its saved position.
+  const [directDraft, setDirectDraft] = useState<boolean | null>(null)
   const task = useTask()
   const rename = useRenameDraft(existing?.id ?? null, id, generation)
 
@@ -48,6 +53,7 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
             id: nextId,
             wire,
             ...(trimmedBase === '' ? {} : { baseURL: trimmedBase }),
+            ...(directDraft === null ? {} : { direct: directDraft }),
             ...credential,
             expectedGeneration: latest.generation,
           }),
@@ -60,6 +66,7 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
         if (currentHost() !== host) throw new EditConflict('Machine')
         const nextWire = mergeField('Wire', base.wire, current.wire, wire)
         const nextURL = mergeField('Base URL', base.baseURL, current.baseURL, trimmedBase || base.baseURL)
+        const nextDirect = mergeField('Direct connection', base.direct, current.direct, directDraft ?? base.direct)
         if (current !== base && (trimmedKey || nextURL !== current.baseURL)) {
           if (trimmedKey && current.baseURL !== base.baseURL && current.baseURL !== trimmedBase) throw new EditConflict('Base URL')
           const before = base.credential
@@ -71,6 +78,7 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
         return {
           ...(nextWire === current.wire ? {} : { wire: nextWire }),
           ...(nextURL === current.baseURL ? {} : { baseURL: nextURL }),
+          ...(nextDirect === current.direct ? {} : { direct: nextDirect }),
           ...credential,
         }
       }
@@ -92,7 +100,7 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
         target = outcome.response.provider ?? { ...existing, id: rename.to }
         setBaseline({ existing: { ...base, id: rename.to }, generation: version })
       }
-      if (wire !== existing.wire || (trimmedBase && trimmedBase !== existing.baseURL) || trimmedKey) {
+      if (wire !== existing.wire || (trimmedBase && trimmedBase !== existing.baseURL) || trimmedKey || directDraft !== null) {
         const saved = await task.run(() => editProvider(target, version, changes))
         if (saved === undefined) return
       }
@@ -188,6 +196,20 @@ export function ProviderModal({ existing: initial, generation: initialGeneration
           />
         </Field>
       </DialogSection>
+      {BASE_URL_WIRES.includes(wire) ? (
+        <DialogSection label="Agents">
+          <div className="field">
+            <Toggle
+              checked={directDraft ?? savedDirect}
+              onChange={(next) => setDirectDraft(next === savedDirect ? null : next)}
+              label="Connect directly, bypassing Prism"
+            />
+            <p className="field__hint">
+              OMP, OpenCode, Pi and Hermes get this provider’s address and API key and call it themselves. Prism does no failover, usage or logs for those requests.
+            </p>
+          </div>
+        </DialogSection>
+      ) : null}
     </Dialog>
   )
 }

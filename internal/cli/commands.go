@@ -497,6 +497,7 @@ func (c *command) runProviderWrite(ctx context.Context, rt *cliRuntime, p printe
 		w.EndpointMode = &c.endpointMode
 	}
 	w.Discovery = c.discovery
+	w.Direct = c.direct
 	if c.defaultModel != "" {
 		w.DefaultModel = &c.defaultModel
 	}

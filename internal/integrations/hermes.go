@@ -160,7 +160,8 @@ func (h *HermesIntegration) applyWith(force bool) ApplyResult {
 	configPath := h.paths()
 	unlock := lockMutation(configPath)
 	defer unlock()
-	outcome := h.providerConfig(configPath, "hermes apply").apply(layoutFrom(h.layout), hermesTransform(h.port, models), force, false)
+	layout := layoutFrom(h.layout)
+	outcome := h.providerConfig(configPath, "hermes apply").apply(layout, hermesTransform(h.port, layout.sharedModels(models)), force, false)
 	return ToApplyResult(h.id, outcome)
 }
 

@@ -70,6 +70,10 @@ describe('connect plan rows', () => {
     expect(connectPlanRows(plan()).map((row) => row.label)).not.toContain('Model wires')
   })
 
+  it('says when agents will call the provider themselves', () => {
+    expect(connectPlanRows(plan({ direct: true }))).toContainEqual({ kind: 'text', label: 'Agents', value: 'connect directly, bypassing Prism' })
+  })
+
   it('blocks a plan whose id already exists', () => {
     expect(connectPlanProblem(plan())).toBeNull()
     expect(connectPlanProblem(plan({ exists: true }))).toContain('edge already exists')

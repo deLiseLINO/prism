@@ -35,6 +35,7 @@ type command struct {
 	clearFallbackURLs bool
 	endpointMode      string
 	discovery         *bool
+	direct            *bool
 	defaultModel      string
 	models            []string
 	credFile          string
@@ -163,6 +164,8 @@ func globalFlags() map[string]bool {
 		"no-spread":           false,
 		"discovery":           false,
 		"no-discovery":        false,
+		"direct":              false,
+		"no-direct":           false,
 		"default-model":       true,
 		"model":               true,
 		"models":              true,
@@ -233,13 +236,14 @@ var helpAccounts = `Usage: prism accounts list [--json]
 
 var helpProviders = `Usage: prism providers list [--verbose] [--json]
        prism providers add <id> --wire <wire> [--endpoint URL] [--fallback-url URL ...]
-                              [--spread] [--no-discovery]
+                              [--spread] [--no-discovery] [--direct]
                               [--default-model M] [--model M ...]
                               [--credential-file PATH | --stdin] [--json]
        prism providers edit <id> [--wire W] [--endpoint URL]
                                [--fallback-url URL ... | --clear-fallback-urls]
                                [--spread | --no-spread]
                                [--discovery | --no-discovery]
+                               [--direct | --no-direct]
                                [--default-model M] [--model M ...]
                                [--credential-file PATH | --stdin] [--json]
        prism providers enable <id> [--json]
@@ -258,6 +262,9 @@ provider is added and again every hour, so leave out --model when the
 provider lists its models. --model adds a model the listing lacks; listed
 models still arrive. --no-discovery stops reading the listing, leaving only
 the --model models; --discovery turns it back on.
+--direct makes omp, opencode, pi and hermes call the provider themselves:
+prism writes its address and key into their configs and does no failover,
+usage or logs for those requests. --no-direct sends them through prism.
 `
 
 var helpConnect = `Usage: prism connect <link> [--dry-run] [--json]
@@ -551,6 +558,15 @@ func parseProviders(args []string, spec map[string]bool) (*command, error) {
 			return nil, usageFail(helpProviders, "--discovery applies to providers edit only; discovery is on by default")
 		case discovery || noDiscovery:
 			cmd.discovery = &discovery
+		}
+		direct, noDirect := fs.has("direct"), fs.has("no-direct")
+		switch {
+		case direct && noDirect:
+			return nil, usageFail(helpProviders, "use either --direct or --no-direct, not both")
+		case noDirect && sub == "add":
+			return nil, usageFail(helpProviders, "--no-direct applies to providers edit only")
+		case direct || noDirect:
+			cmd.direct = &direct
 		}
 		if v, ok := fs.val("default-model"); ok {
 			cmd.defaultModel = v

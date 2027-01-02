@@ -293,7 +293,11 @@ func (p printer) connect(resp management.ConnectResponse) error {
 	if plan.HasKey {
 		key = plan.KeyPreview
 	}
-	lines = append(lines, "mode:     "+plan.EndpointMode, "models:   "+models)
+	lines = append(lines, "mode:     "+plan.EndpointMode)
+	if plan.Direct {
+		lines = append(lines, "agents:   connect directly, bypassing Prism")
+	}
+	lines = append(lines, "models:   "+models)
 	for _, w := range plan.ModelWires {
 		lines = append(lines, "wire:     "+w.Wire+" for "+w.Model)
 	}

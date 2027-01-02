@@ -97,6 +97,7 @@ func connectPlan(link connectlink.Link, exists bool) ConnectPlan {
 		BaseURL:          link.Endpoints[0],
 		FallbackBaseURLs: append([]string{}, link.Endpoints[1:]...),
 		EndpointMode:     string(mode),
+		Direct:           link.Direct,
 		Models:           append([]string{}, link.Models...),
 		ModelWires:       modelWires,
 		DefaultModel:     link.DefaultModel,
@@ -114,6 +115,9 @@ func connectWrite(link connectlink.Link) ProviderWrite {
 	if link.Spread {
 		mode := string(config.EndpointModeSpread)
 		w.EndpointMode = &mode
+	}
+	if link.Direct {
+		w.Direct = &link.Direct
 	}
 	if link.DefaultModel != "" {
 		w.DefaultModel = &link.DefaultModel
